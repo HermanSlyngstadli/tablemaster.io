@@ -135,7 +135,12 @@ const NavItemLink = styled(RouterNavLink)`
     }
 `
 
-const NavItemButton = styled.button`
+// styled-components 5 only forwards attributes it knows, and it doesn't know
+// React 19's popoverTarget — without this the Settings/Profile triggers lose
+// their link to the popover and never open it.
+const NavItemButton = styled.button.withConfig({
+    shouldForwardProp: (prop, defaultValidatorFn) => (prop as string) === 'popoverTarget' || defaultValidatorFn(prop),
+})`
     ${itemStyles}
 `
 
@@ -256,14 +261,14 @@ const SettingsMenu = ({ collapsed }: { collapsed: boolean }) => {
 
     return (
         <Popover.TriggerContext>
-            <WithTooltip show={collapsed} label="Settings">
-                <Popover.Trigger inline asChild>
-                    <NavItemButton type="button">
-                        <SettingsIcon color="currentColor" size={ICON_SIZE} />
-                        {!collapsed && <span>Settings</span>}
-                    </NavItemButton>
-                </Popover.Trigger>
-            </WithTooltip>
+            {/* No Tooltip here: it takes over the trigger's popovertarget, so
+                the panel would never open. aria-label names it instead. */}
+            <Popover.Trigger inline asChild>
+                <NavItemButton type="button" aria-label={collapsed ? 'Settings' : undefined}>
+                    <SettingsIcon color="currentColor" size={ICON_SIZE} />
+                    {!collapsed && <span>Settings</span>}
+                </NavItemButton>
+            </Popover.Trigger>
             <Popover placement="right-end" data-size="sm">
                 <SettingsPanel>
                     <PanelHeading id="theme-heading">Theme</PanelHeading>
@@ -312,23 +317,22 @@ const ProfileMenu = ({ collapsed }: { collapsed: boolean }) => {
 
     return (
         <Dropdown.TriggerContext>
-            <WithTooltip show={collapsed} label={name}>
-                <Dropdown.Trigger inline asChild>
-                    <NavItemButton type="button">
-                        <AvatarSlot>
-                            <Avatar aria-hidden initials={name.charAt(0).toUpperCase()}>
-                                {avatarUrl && <img src={avatarUrl} alt="" referrerPolicy="no-referrer" />}
-                            </Avatar>
-                        </AvatarSlot>
-                        {!collapsed && (
-                            <ProfileText>
-                                <span>{name}</span>
-                                {user.email && user.email !== name && <ProfileEmail>{user.email}</ProfileEmail>}
-                            </ProfileText>
-                        )}
-                    </NavItemButton>
-                </Dropdown.Trigger>
-            </WithTooltip>
+            {/* No Tooltip — see SettingsMenu. */}
+            <Dropdown.Trigger inline asChild>
+                <NavItemButton type="button" aria-label={collapsed ? `Account: ${name}` : undefined}>
+                    <AvatarSlot>
+                        <Avatar aria-hidden initials={name.charAt(0).toUpperCase()}>
+                            {avatarUrl && <img src={avatarUrl} alt="" referrerPolicy="no-referrer" />}
+                        </Avatar>
+                    </AvatarSlot>
+                    {!collapsed && (
+                        <ProfileText>
+                            <span>{name}</span>
+                            {user.email && user.email !== name && <ProfileEmail>{user.email}</ProfileEmail>}
+                        </ProfileText>
+                    )}
+                </NavItemButton>
+            </Dropdown.Trigger>
             <Dropdown placement="right-end" data-size="sm">
                 <Dropdown.Heading>{name}</Dropdown.Heading>
                 <Dropdown.List>
