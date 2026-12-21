@@ -8,10 +8,12 @@ export type MarkovTable = Map<string, Map<string, number>>
 
 export const MAX_ORDER = 3
 
-export const VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y'])
+export const VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y', 'æ', 'ø', 'å'])
 export const HARD_CONSONANTS = new Set(['k', 'g', 't', 'd', 'x', 'z', 'q', 'p', 'b'])
 
-export const normalizeName = (name: string) => name.toLowerCase().replace(/[^a-z']/g, '')
+// Keeps æ ø å: the Norwegian lists (dyr, dyrPlace) depend on them, and
+// stripping them turned e.g. "blåhå" into "blh".
+export const normalizeName = (name: string) => name.toLowerCase().replace(/[^a-zæøå']/g, '')
 
 // tables[order] : Map<context (length === order), Map<nextChar, weight>>
 export const buildTables = (names: string[], maxOrder: number = MAX_ORDER): MarkovTable[] => {
@@ -103,10 +105,15 @@ export type GenerateOptions = {
     rarity: number
     minLen: number
     maxLen: number
+    // When true, a name that reaches maxLen at a point where the source
+    // material never ends a word is discarded instead of being cut off there
+    // (cut-offs read as broken: "Hippog", "Chadwi"). Opt-in so map naming,
+    // which needs a full batch from a seeded RNG, keeps its current output.
+    naturalEndings?: boolean
 }
 
 export const generateOne = (tables: MarkovTable[], opts: GenerateOptions, rng: () => number = Math.random): string => {
-    const { order, temperature, vowelFactor, harshFactor, rarity, minLen, maxLen } = opts
+    const { order, temperature, vowelFactor, harshFactor, rarity, minLen, maxLen, naturalEndings } = opts
     let seq = '^'.repeat(MAX_ORDER)
     let result = ''
     const maxSteps = maxLen + 6
@@ -123,6 +130,8 @@ export const generateOne = (tables: MarkovTable[], opts: GenerateOptions, rng: (
             if (entries.length === 0) break
         }
         if (result.length >= maxLen) {
+            // Empty string fails isClean, so the batch simply tries again.
+            if (naturalEndings && !dist.has('$')) return ''
             entries = [['$', 1]]
         }
 
@@ -190,12 +199,19 @@ export const maxSourceSimilarity = (nameLower: string, sourceBigramSets: Set<str
     return max
 }
 
-export type BatchOptions = GenerateOptions & { distinct: number }
+export type BatchOptions = GenerateOptions & {
+    distinct: number
+    // Opt-in extras for the name generator page (map naming leaves them off
+    // to keep its seeded output stable):
+    unique?: boolean // never return the same name twice in one batch
+    exclude?: Set<string> // normalized names to never return, e.g. the source lists themselves
+}
 
 export type BatchResult = {
     names: string[]
     rejectedShape: number
     rejectedEcho: number
+    rejectedCopy: number
     attempts: number
 }
 
@@ -209,7 +225,9 @@ export const generateBatch = (
     const out: string[] = []
     let rejectedShape = 0
     let rejectedEcho = 0
+    let rejectedCopy = 0
     let attempts = 0
+    const seen = new Set<string>()
     const cap = Math.max(count * 30, 90)
 
     while (out.length < count && attempts < cap) {
@@ -219,6 +237,10 @@ export const generateBatch = (
             rejectedShape++
             continue
         }
+        if ((opts.unique && seen.has(n)) || opts.exclude?.has(n)) {
+            rejectedCopy++
+            continue
+        }
         if (opts.distinct > 0 && sourceBigramSets.length) {
             const sim = maxSourceSimilarity(n, sourceBigramSets)
             if (sim > 1 - opts.distinct) {
@@ -226,7 +248,8 @@ export const generateBatch = (
                 continue
             }
         }
+        seen.add(n)
         out.push(capitalizeName(n))
     }
-    return { names: out, rejectedShape, rejectedEcho, attempts }
+    return { names: out, rejectedShape, rejectedEcho, rejectedCopy, attempts }
 }

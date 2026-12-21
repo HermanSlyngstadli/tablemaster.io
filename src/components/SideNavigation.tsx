@@ -7,7 +7,6 @@ import { DiceIcon } from './icons/DiceIcon'
 import { HomeIcon } from './icons/HomeIcon'
 import { MapIcon } from './icons/MapIcon'
 import { NoteIcon } from './icons/NoteIcon'
-import { RefreshIcon } from './icons/RefreshIcon'
 import { SettingsIcon } from './icons/SettingsIcon'
 import { SidebarIcon } from './icons/SidebarIcon'
 import { UserIcon } from './icons/UserIcon'
@@ -238,12 +237,6 @@ const HOME: NavItem = { to: '/', label: 'Home', icon: <HomeIcon color="currentCo
 const TOOLS: NavItem[] = [
     { to: '/map', label: 'Maps', icon: <MapIcon color="currentColor" size={ICON_SIZE} /> },
     { to: '/name-generator', label: 'Name generator', icon: <DiceIcon color="currentColor" size={ICON_SIZE} /> },
-    {
-        to: '/name-synth',
-        label: 'Name synth',
-        icon: <RefreshIcon color="currentColor" size={ICON_SIZE} />,
-        badge: 'Beta',
-    },
     { to: '/soundscape', label: 'Soundscape', icon: <NoteIcon color="currentColor" size={ICON_SIZE} /> },
     { to: '/shop', label: 'Shops', icon: <CartIcon color="currentColor" size={ICON_SIZE} /> },
 ]

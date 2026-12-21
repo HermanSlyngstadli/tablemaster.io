@@ -1,13 +1,12 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import './index.css'
-import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import '@digdir/designsystemet-css'
 import './design-tokens-build/tablemaster.css'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { NameGeneratorPage } from './pages/NameGeneratorPage'
-import { NameSynthPage } from './pages/NameSynthPage'
 import { MainPage } from './pages/MainPage'
 import { MapLandingPage } from './pages/MapLandingPage'
 import { SoundscapePage } from './pages/SoundscapePage'
@@ -34,8 +33,9 @@ const router = createBrowserRouter([
         element: <NameGeneratorPage />,
     },
     {
+        // Name synth was merged into the name generator; keep old links working.
         path: '/name-synth',
-        element: <NameSynthPage />,
+        element: <Navigate to="/name-generator" replace />,
     },
     {
         path: '/map',
