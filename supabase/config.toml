@@ -145,7 +145,7 @@ max_indexes = 5
 enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
 # in emails.
-site_url = "http://127.0.0.1:3000"
+site_url = "http://localhost:5173"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
 # Wildcards so the side menu's "Log in" can return to whichever page it was on.
 additional_redirect_urls = ["https://127.0.0.1:3000", "http://127.0.0.1:5173/**", "http://localhost:5173/**"]
