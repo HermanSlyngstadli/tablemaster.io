@@ -106,3 +106,7 @@ dist
 # TernJS port file
 .tern-port
 .env.development.bak
+
+# POC-only sounds copied from Moodist (Pixabay/CC0 mix, per-file licence unknown).
+# Keep out of git: not cleared for redistribution. See src/soundscape/README.md.
+public/sounds/
