@@ -6,7 +6,7 @@ interface AuthContextType {
     user: User | null
     session: Session | null
     loading: boolean
-    signInWithGoogle: () => Promise<{ error: any }>
+    signInWithGoogle: (redirectTo?: string) => Promise<{ error: any }>
     signOut: () => Promise<void>
     isAdmin: boolean
 }
@@ -87,11 +87,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         return () => subscription.unsubscribe()
     }, [])
 
-    const signInWithGoogle = async () => {
+    // Defaults to the admin area (the login page's flow); the side menu passes
+    // the current page so users come back to where they signed in.
+    const signInWithGoogle = async (redirectTo = `${window.location.origin}/admin`) => {
         const { error } = await supabase.auth.signInWithOAuth({
             provider: 'google',
             options: {
-                redirectTo: `${window.location.origin}/admin`,
+                redirectTo,
                 queryParams: {
                     access_type: 'offline',
                     prompt: 'consent',

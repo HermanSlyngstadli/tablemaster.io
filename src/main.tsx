@@ -71,70 +71,54 @@ const router = createBrowserRouter([
     },
     {
         path: '/admin/login',
-        element: (
-            <AuthProvider>
-                <LoginPage />
-            </AuthProvider>
-        ),
+        element: <LoginPage />,
     },
     {
         path: '/admin',
         element: (
-            <AuthProvider>
-                <ProtectedRoute>
-                    <AdminPage />
-                </ProtectedRoute>
-            </AuthProvider>
+            <ProtectedRoute>
+                <AdminPage />
+            </ProtectedRoute>
         ),
     },
     {
         path: '/admin/shop/new',
         element: (
-            <AuthProvider>
-                <ProtectedRoute>
-                    <EditShopPage />
-                </ProtectedRoute>
-            </AuthProvider>
+            <ProtectedRoute>
+                <EditShopPage />
+            </ProtectedRoute>
         ),
     },
     {
         path: '/admin/shop/:shopId/edit',
         element: (
-            <AuthProvider>
-                <ProtectedRoute>
-                    <EditShopPage />
-                </ProtectedRoute>
-            </AuthProvider>
+            <ProtectedRoute>
+                <EditShopPage />
+            </ProtectedRoute>
         ),
     },
     {
         path: '/admin/shop/:shopId',
         element: (
-            <AuthProvider>
-                <ProtectedRoute>
-                    <ShopViewPage />
-                </ProtectedRoute>
-            </AuthProvider>
+            <ProtectedRoute>
+                <ShopViewPage />
+            </ProtectedRoute>
         ),
     },
     {
         path: '/admin/shop/:shopId/item/:itemId/edit',
         element: (
-            <AuthProvider>
-                <ProtectedRoute>
-                    <EditItemPage />
-                </ProtectedRoute>
-            </AuthProvider>
+            <ProtectedRoute>
+                <EditItemPage />
+            </ProtectedRoute>
         ),
     },
     {
         path: '/admin/shop/:shopId/item/new',
         element: (
-            <AuthProvider>
-                <ProtectedRoute>
-                    <EditItemPage />
-                </ProtectedRoute>
-            </AuthProvider>
+            <ProtectedRoute>
+                <EditItemPage />
+            </ProtectedRoute>
         ),
     },
 ], {
@@ -146,7 +130,11 @@ const router = createBrowserRouter([
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>
         <ThemeProvider>
-            <RouterProvider router={router} />
+            {/* One provider for the whole app: the side menu's profile button
+                needs auth state on every page, not just the admin routes. */}
+            <AuthProvider>
+                <RouterProvider router={router} />
+            </AuthProvider>
         </ThemeProvider>
     </React.StrictMode>
 )
