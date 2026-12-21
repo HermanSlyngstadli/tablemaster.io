@@ -47,6 +47,12 @@ export const FantasyMap = () => {
                 config={config}
                 onChange={setConfig}
                 onRandomizeSeed={() => setConfig((c) => ({ ...c, seed: randomSeed() }))}
+                // Resets the dials but keeps the current seed, so the user
+                // stays on the same map rather than losing it.
+                onReset={() => {
+                    setConfig((c) => ({ ...defaultMapConfig, seed: c.seed }))
+                    setRenderOptions(defaultRenderOptions)
+                }}
                 renderOptions={renderOptions}
                 onRenderOptionsChange={setRenderOptions}
             />

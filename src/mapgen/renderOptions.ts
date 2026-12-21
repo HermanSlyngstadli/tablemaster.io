@@ -7,6 +7,7 @@
 // its cell belongs to — see naming.ts's resolveNamingStyle. Naming variety
 // now comes from regionCount/stateCount instead of a manual style pick.
 export interface RenderOptions {
+    showCellBorders: boolean // faint stroke outlining each voronoi cell
     showCoastline: boolean
     coastlineSmoothing: number // Chaikin corner-cutting iterations, 0-3
     showRivers: boolean
@@ -27,6 +28,7 @@ export interface RenderOptions {
 }
 
 export const defaultRenderOptions: RenderOptions = {
+    showCellBorders: true,
     showCoastline: true,
     coastlineSmoothing: 2,
     showRivers: true,

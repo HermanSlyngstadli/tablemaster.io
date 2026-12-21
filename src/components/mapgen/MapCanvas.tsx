@@ -431,9 +431,11 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
                     ctx.globalAlpha = 1
                 }
 
-                ctx.strokeStyle = 'rgba(0, 0, 0, 0.15)'
-                ctx.lineWidth = 0.5 / transform.scale
-                ctx.stroke()
+                if (renderOptions.showCellBorders) {
+                    ctx.strokeStyle = 'rgba(0, 0, 0, 0.15)'
+                    ctx.lineWidth = 0.5 / transform.scale
+                    ctx.stroke()
+                }
             }
 
             if (renderOptions.showCoastline) {
@@ -636,6 +638,7 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
         regions,
         states,
         pointsOfInterest,
+        renderOptions.showCellBorders,
         renderOptions.showCoastline,
         renderOptions.showRivers,
         renderOptions.showLakes,
