@@ -41,44 +41,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         // Listen for auth changes
         const {
             data: { subscription },
-        } = supabase.auth.onAuthStateChange(async (event, session) => {
-            // When a user signs in via OAuth, check if they need admin role set
-            if (event === 'SIGNED_IN' && session?.user) {
-                const userMetadata = session.user.user_metadata
-                const appMetadata = session.user.app_metadata
-                // If user doesn't have admin role in either metadata, set it (for first-time Google sign-in)
-                if (userMetadata?.role !== 'admin' && appMetadata?.role !== 'admin') {
-                    try {
-                        // Update user metadata to include admin role
-                        const { error: updateError } = await supabase.auth.updateUser({
-                            data: {
-                                ...userMetadata,
-                                role: 'admin',
-                            },
-                        })
-
-                        if (!updateError) {
-                            // Wait a bit for the update to propagate, then refresh session
-                            await new Promise((resolve) => setTimeout(resolve, 500))
-
-                            // Refresh session to get new JWT with updated metadata
-                            const {
-                                data: { session: refreshedSession },
-                                error: refreshError,
-                            } = await supabase.auth.refreshSession()
-                            if (!refreshError && refreshedSession) {
-                                setSession(refreshedSession)
-                                setUser(refreshedSession.user)
-                                setLoading(false)
-                                return
-                            }
-                        }
-                    } catch (err) {
-                        console.error('Error setting admin role:', err)
-                    }
-                }
-            }
-
+        } = supabase.auth.onAuthStateChange((_event, session) => {
             setSession(session)
             setUser(session?.user ?? null)
             setLoading(false)
@@ -94,10 +57,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             provider: 'google',
             options: {
                 redirectTo,
-                queryParams: {
-                    access_type: 'offline',
-                    prompt: 'consent',
-                },
             },
         })
         return { error }
@@ -107,8 +66,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         await supabase.auth.signOut()
     }
 
-    // Check if user is admin based on user_metadata
-    const isAdmin = user?.user_metadata?.role === 'admin' || user?.app_metadata?.role === 'admin'
+    // Only app_metadata counts: it can be set solely server-side, whereas
+    // user_metadata is editable by the user. Matches the RLS policies in
+    // supabase/migrations/20261221120000_restrict_shop_writes_to_admins.sql.
+    const isAdmin = user?.app_metadata?.role === 'admin'
 
     const value = {
         user,

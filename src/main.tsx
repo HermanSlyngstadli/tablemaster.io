@@ -76,7 +76,7 @@ const router = createBrowserRouter([
     {
         path: '/admin',
         element: (
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
                 <AdminPage />
             </ProtectedRoute>
         ),
@@ -84,7 +84,7 @@ const router = createBrowserRouter([
     {
         path: '/admin/shop/new',
         element: (
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
                 <EditShopPage />
             </ProtectedRoute>
         ),
@@ -92,7 +92,7 @@ const router = createBrowserRouter([
     {
         path: '/admin/shop/:shopId/edit',
         element: (
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
                 <EditShopPage />
             </ProtectedRoute>
         ),
@@ -100,7 +100,7 @@ const router = createBrowserRouter([
     {
         path: '/admin/shop/:shopId',
         element: (
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
                 <ShopViewPage />
             </ProtectedRoute>
         ),
@@ -108,7 +108,7 @@ const router = createBrowserRouter([
     {
         path: '/admin/shop/:shopId/item/:itemId/edit',
         element: (
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
                 <EditItemPage />
             </ProtectedRoute>
         ),
@@ -116,7 +116,7 @@ const router = createBrowserRouter([
     {
         path: '/admin/shop/:shopId/item/new',
         element: (
-            <ProtectedRoute>
+            <ProtectedRoute requireAdmin>
                 <EditItemPage />
             </ProtectedRoute>
         ),
