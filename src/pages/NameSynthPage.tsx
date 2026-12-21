@@ -423,7 +423,9 @@ export const NameSynthPage = () => {
     }
 
     const handleCopy = (name: string, index: number) => {
-        navigator.clipboard?.writeText(name).catch(() => {})
+        // Clipboard can be denied (permissions, insecure context) — the copy
+        // feedback is best-effort, so a failure is deliberately ignored.
+        navigator.clipboard?.writeText(name).catch(() => undefined)
         setCopiedIndex(index)
         setTimeout(() => setCopiedIndex((current) => (current === index ? null : current)), 700)
     }

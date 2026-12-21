@@ -279,7 +279,7 @@ export const ShopViewPage = () => {
                                 </Table.Body>
                             </Table>
                         ) : (
-                            <Paragraph>No items in this shop. Click "+ New Item" to add one.</Paragraph>
+                            <Paragraph>No items in this shop. Click &ldquo;+ New Item&rdquo; to add one.</Paragraph>
                         )}
                     </Card>
                 </GridItem>

@@ -31,7 +31,7 @@ export const Button = ({
 }: ButtonTypes) => {
     return (
         <StyledButton
-            onClick={onClick || (() => {})}
+            onClick={onClick}
             style={style}
             className={className}
             disabled={disabled}
