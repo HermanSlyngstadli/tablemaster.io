@@ -127,7 +127,7 @@ export const ShopPage = () => {
                 {currentItem && (
                     <>
                         <div>
-                            <img src={currentItem.image_url} style={{ width: '15rem' }} />
+                            <img src={currentItem.image_url} alt={currentItem.name} style={{ width: '15rem' }} />
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
                             <Heading3 style={{ marginBottom: '0.5rem' }}>{currentItem.name}</Heading3>

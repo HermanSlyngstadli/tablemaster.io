@@ -1,5 +1,3 @@
-type ngramTypes = {}
-
 export const makeNgrams = (names: string[], order: number) => {
     const ngrams: Record<string, string[]> = {}
     const beginnings = []
