@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useAuth } from './AuthContext'
-import { Campaign, createCampaign, DEFAULT_CAMPAIGN_NAME, listCampaigns } from '../services/campaigns'
+import { Campaign, createCampaign, DEFAULT_CAMPAIGN_NAME, listCampaigns, renameCampaign } from '../services/campaigns'
 
 /*
  * Which campaign you are working in. Signed out there is none; signed in it is
@@ -19,6 +19,9 @@ type CampaignContextType = {
     selectCampaign: (id: string) => void
     /** The current campaign, creating "My campaign" first if you have none. */
     ensureCampaign: () => Promise<Campaign>
+    /** Makes a campaign and switches to it. */
+    addCampaign: (name: string) => Promise<Campaign>
+    rename: (id: string, name: string) => Promise<Campaign>
 }
 
 const CampaignContext = createContext<CampaignContextType | undefined>(undefined)
@@ -95,8 +98,26 @@ export const CampaignProvider = ({ children }: { children: React.ReactNode }) =>
         return creating.current
     }, [user, selectCampaign])
 
+    const addCampaign = useCallback(
+        async (name: string) => {
+            const created = await createCampaign(name.trim() || DEFAULT_CAMPAIGN_NAME)
+            setCampaigns((list) => [...list, created])
+            selectCampaign(created.id)
+            return created
+        },
+        [selectCampaign]
+    )
+
+    const rename = useCallback(async (id: string, name: string) => {
+        const renamed = await renameCampaign(id, name.trim())
+        setCampaigns((list) => list.map((c) => (c.id === id ? renamed : c)))
+        return renamed
+    }, [])
+
     return (
-        <CampaignContext.Provider value={{ campaigns, campaign, loading, error, selectCampaign, ensureCampaign }}>
+        <CampaignContext.Provider
+            value={{ campaigns, campaign, loading, error, selectCampaign, ensureCampaign, addCampaign, rename }}
+        >
             {children}
         </CampaignContext.Provider>
     )

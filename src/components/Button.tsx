@@ -130,8 +130,9 @@ type OwnProps = {
 export type ButtonProps = OwnProps & React.ButtonHTMLAttributes<HTMLButtonElement>
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-    ({ variant = 'primary', icon = false, type = 'button', ...rest }, ref) => (
-        <StyledButton ref={ref} $variant={variant} $icon={icon} type={type} {...rest} />
+    // type="button" unless the caller says otherwise, so a button in a form doesn't submit it.
+    ({ variant = 'primary', icon = false, ...rest }, ref) => (
+        <StyledButton ref={ref} $variant={variant} $icon={icon} type="button" {...rest} />
     )
 )
 Button.displayName = 'Button'

@@ -4,6 +4,7 @@ import styled, { css } from 'styled-components'
 import { AppHeader } from './AppHeader'
 import { ToolRail } from './ToolRail'
 import { LibraryPanel } from '../library/LibraryPanel'
+import { TOOL_PANEL_LAYER_ID } from '../ToolPanel'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -51,9 +52,20 @@ const Frame = styled.div<{ $docked: boolean }>`
     }
 `
 
-const Work = styled.main`
+// The work area's frame: it holds the scrolling page and, over it, the layer
+// tool-in-tool panels open in, so a panel stays put while the page scrolls.
+const WorkFrame = styled.main`
     grid-area: work;
     position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+`
+
+const Work = styled.div`
+    position: relative;
+    flex: 1;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -61,6 +73,21 @@ const Work = styled.main`
 
     &:focus {
         outline: none;
+    }
+`
+
+const PanelLayer = styled.div`
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    pointer-events: none;
+
+    &:empty {
+        display: none;
+    }
+
+    & > * {
+        pointer-events: auto;
     }
 `
 
@@ -108,11 +135,14 @@ export const AppShell = () => {
         return saved === null ? null : saved === 'true'
     })
     const docked = dockChoice ?? !!user
-    const setDocked = useCallback((update: (docked: boolean) => boolean) => {
-        const next = update(docked)
-        setDockChoice(next)
-        localStorage.setItem(DOCK_KEY, String(next))
-    }, [docked])
+    const setDocked = useCallback(
+        (update: (docked: boolean) => boolean) => {
+            const next = update(docked)
+            setDockChoice(next)
+            localStorage.setItem(DOCK_KEY, String(next))
+        },
+        [docked]
+    )
     const [overlayOpen, setOverlayOpen] = useState(false)
 
     // Following a link in the overlay closes it.
@@ -137,18 +167,17 @@ export const AppShell = () => {
     return (
         <Frame $docked={mode === 'dock' && open}>
             <SkipLink href="#work">Skip to content</SkipLink>
-            <AppHeader
-                library={
-                    mode === 'page' || onLibraryPage ? undefined : { open, onToggle: toggleLibrary }
-                }
-            />
+            <AppHeader library={mode === 'page' || onLibraryPage ? undefined : { open, onToggle: toggleLibrary }} />
             <ToolRail />
-            <Work id="work" tabIndex={-1}>
-                {/* Inside the frame, so the header and rail stay while a page loads */}
-                <Suspense fallback={<Loading role="status">Loading…</Loading>}>
-                    <Outlet />
-                </Suspense>
-            </Work>
+            <WorkFrame>
+                <Work id="work" tabIndex={-1}>
+                    {/* Inside the frame, so the header and rail stay while a page loads */}
+                    <Suspense fallback={<Loading role="status">Loading…</Loading>}>
+                        <Outlet />
+                    </Suspense>
+                </Work>
+                <PanelLayer id={TOOL_PANEL_LAYER_ID} />
+            </WorkFrame>
             {open && <LibraryPanel overlay={mode === 'overlay'} onClose={closeLibrary} />}
         </Frame>
     )

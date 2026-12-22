@@ -255,9 +255,7 @@ export const EditItemPage = () => {
                                 ? 'Create item'
                                 : 'Save changes'}
                         </Button>
-                        <ButtonLink to={`/shop/${shopId}/manage`}>
-                            Cancel
-                        </ButtonLink>
+                        <ButtonLink to={`/shop/${shopId}/manage`}>Cancel</ButtonLink>
                     </ButtonGroup>
                 </Form>
             </FormPanel>

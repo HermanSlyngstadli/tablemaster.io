@@ -1,13 +1,14 @@
 import React from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import styled, { css } from 'styled-components'
 import { Avatar, Dropdown, Popover, ToggleGroup } from '@digdir/designsystemet-react'
-import { Library } from 'lucide-react'
+import { Check, ChevronDown, Library } from 'lucide-react'
 import { SettingsIcon } from '../icons/SettingsIcon'
 import { LIBRARY_PANEL_ID } from '../library/LibraryPanel'
 import { UserIcon } from '../icons/UserIcon'
 import { MoonIcon, SystemIcon, ThemeIcon } from '../icons/ThemeIcon'
 import { useAuth } from '../../contexts/AuthContext'
+import { useCampaign } from '../../contexts/CampaignContext'
 import { useTheme } from '../../contexts/ThemeContext'
 
 const ICON_SIZE = 20
@@ -57,6 +58,23 @@ const Brand = styled(Link)`
     }
 `
 
+// On phones the campaign switcher needs the room, so signed in the brand is
+// just its mark there (the link keeps its name for screen readers).
+const BrandName = styled.span<{ $compact: boolean }>`
+    @media (max-width: 767px) {
+        ${(p) =>
+            p.$compact &&
+            css`
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+                clip: rect(0 0 0 0);
+                white-space: nowrap;
+            `}
+    }
+`
+
 const BrandMark = styled.span`
     display: grid;
     place-items: center;
@@ -86,6 +104,8 @@ const headerButton = css`
     background: transparent;
     color: var(--tm-on-plum-muted);
     font: var(--tm-type-ui);
+    /* Designsystemet underlines inline popover triggers; these are buttons. */
+    text-decoration: none;
     cursor: pointer;
 
     &:hover {
@@ -226,15 +246,143 @@ const ProfileMenu = () => {
                 <Dropdown.List>
                     {isAdmin && (
                         <Dropdown.Item>
-                            <Dropdown.Button onClick={() => navigate('/admin')}>Admin</Dropdown.Button>
+                            <Dropdown.Button
+                                onClick={(e) => {
+                                    closeMenu(e)
+                                    navigate('/admin')
+                                }}
+                            >
+                                Admin
+                            </Dropdown.Button>
                         </Dropdown.Item>
                     )}
                     <Dropdown.Item>
-                        <Dropdown.Button onClick={() => signOut()}>Log out</Dropdown.Button>
+                        <Dropdown.Button
+                            onClick={(e) => {
+                                closeMenu(e)
+                                signOut()
+                            }}
+                        >
+                            Log out
+                        </Dropdown.Button>
                     </Dropdown.Item>
                 </Dropdown.List>
             </Dropdown>
         </Dropdown.TriggerContext>
+    )
+}
+
+// The campaign you're working in, after the brand. On phones it takes what
+// room there is and the name is cut short.
+const SwitcherButton = styled(HeaderButton)`
+    min-width: 0;
+    max-width: 280px;
+    padding: 0 var(--tm-space-sm) 0 var(--tm-space-md);
+    color: var(--tm-on-plum);
+    font-weight: 700;
+
+    span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    svg {
+        flex-shrink: 0;
+        color: var(--tm-on-plum-muted);
+    }
+
+    @media (max-width: 767px) {
+        max-width: none;
+        flex: 0 1 auto;
+    }
+`
+
+const SwitcherSlot = styled.div`
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding-left: var(--tm-space-md);
+    border-left: 1px solid var(--tm-plum-line);
+    height: 28px;
+
+    @media (max-width: 767px) {
+        padding-left: var(--tm-space-xs);
+    }
+`
+
+const CurrentMark = styled.span`
+    display: inline-grid;
+    width: 18px;
+    margin-left: auto;
+`
+
+// Designsystemet's dropdown stays open after a choice; close it, as a menu should.
+const closeMenu = (e: React.MouseEvent<HTMLElement>) =>
+    (e.currentTarget.closest('[popover]') as (HTMLElement & { hidePopover?: () => void }) | null)?.hidePopover?.()
+
+const CampaignSwitcher = () => {
+    const { user } = useAuth()
+    const { campaigns, campaign, selectCampaign } = useCampaign()
+    const navigate = useNavigate()
+    const { pathname } = useLocation()
+    if (!user) return null
+
+    // Session and entry pages belong to one campaign; switching leaves them.
+    const pick = (e: React.MouseEvent<HTMLElement>, id: string) => {
+        closeMenu(e)
+        selectCampaign(id)
+        if (/^\/(sessions|library)\/./.test(pathname)) navigate('/')
+    }
+
+    return (
+        <SwitcherSlot>
+            <Dropdown.TriggerContext>
+                <Popover.Trigger inline asChild>
+                    <SwitcherButton
+                        type="button"
+                        aria-label={`Campaign: ${campaign?.name ?? 'none yet'}. Switch campaign`}
+                    >
+                        <span>{campaign?.name ?? 'No campaign yet'}</span>
+                        <ChevronDown size={16} aria-hidden />
+                    </SwitcherButton>
+                </Popover.Trigger>
+                <Dropdown placement="bottom-start" data-size="sm">
+                    {campaigns.length > 0 && (
+                        <>
+                            <Dropdown.Heading>Your campaigns</Dropdown.Heading>
+                            <Dropdown.List>
+                                {campaigns.map((c) => (
+                                    <Dropdown.Item key={c.id}>
+                                        <Dropdown.Button
+                                            aria-current={c.id === campaign?.id ? 'true' : undefined}
+                                            onClick={(e) => pick(e, c.id)}
+                                        >
+                                            {c.name}
+                                            <CurrentMark>
+                                                {c.id === campaign?.id && <Check size={16} aria-hidden />}
+                                            </CurrentMark>
+                                        </Dropdown.Button>
+                                    </Dropdown.Item>
+                                ))}
+                            </Dropdown.List>
+                        </>
+                    )}
+                    <Dropdown.List>
+                        <Dropdown.Item>
+                            <Dropdown.Button
+                                onClick={(e) => {
+                                    closeMenu(e)
+                                    navigate('/campaigns')
+                                }}
+                            >
+                                {campaigns.length > 0 ? 'Manage campaigns' : 'Start a campaign'}
+                            </Dropdown.Button>
+                        </Dropdown.Item>
+                    </Dropdown.List>
+                </Dropdown>
+            </Dropdown.TriggerContext>
+        </SwitcherSlot>
     )
 }
 
@@ -250,27 +398,31 @@ type AppHeaderProps = {
     library?: { open: boolean; onToggle: () => void }
 }
 
-export const AppHeader = ({ library }: AppHeaderProps) => (
-    <Header>
-        <Brand to="/">
-            <BrandMark aria-hidden>T</BrandMark>
-            TableMaster
-        </Brand>
-        {/* Campaign switcher, search and the Run button arrive with campaigns, the library and run mode. */}
-        <Spacer />
-        {library && (
-            <LibraryToggle
-                id="library-toggle"
-                type="button"
-                aria-expanded={library.open}
-                aria-controls={library.open ? LIBRARY_PANEL_ID : undefined}
-                onClick={library.onToggle}
-            >
-                <Library size={20} aria-hidden />
-                <span>Library</span>
-            </LibraryToggle>
-        )}
-        <SettingsMenu />
-        <ProfileMenu />
-    </Header>
-)
+export const AppHeader = ({ library }: AppHeaderProps) => {
+    const { user } = useAuth()
+    return (
+        <Header>
+            <Brand to="/">
+                <BrandMark aria-hidden>T</BrandMark>
+                <BrandName $compact={!!user}>TableMaster</BrandName>
+            </Brand>
+            <CampaignSwitcher />
+            {/* Search and the Run button arrive with run mode. */}
+            <Spacer />
+            {library && (
+                <LibraryToggle
+                    id="library-toggle"
+                    type="button"
+                    aria-expanded={library.open}
+                    aria-controls={library.open ? LIBRARY_PANEL_ID : undefined}
+                    onClick={library.onToggle}
+                >
+                    <Library size={20} aria-hidden />
+                    <span>Library</span>
+                </LibraryToggle>
+            )}
+            <SettingsMenu />
+            <ProfileMenu />
+        </Header>
+    )
+}

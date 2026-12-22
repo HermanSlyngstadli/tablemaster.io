@@ -88,3 +88,13 @@ export const deleteEntry = async (id: string): Promise<void> => {
     const { error } = await supabase.from('library_entry').delete().eq('id', id)
     if (error) throw new Error(`Couldn't delete the entry: ${error.message}`)
 }
+
+/**
+ * The number the next entry in a category will get, for "Saves as L10".
+ * A preview: if something else saves first, the entry gets the number after.
+ */
+export const nextKeyNumber = async (campaignId: string, category: KeyCategory): Promise<number> => {
+    const { data, error } = await supabase.rpc('next_library_key', { p_campaign_id: campaignId, p_category: category })
+    if (error) throw error
+    return data
+}

@@ -399,13 +399,14 @@ kbd {
     align-items: start;
 }
 
+/* The same, with the narrow column on the right (soundscape: effects beside
+   the mix). Before the container query, so stacking still wins when narrow. */
+.tm-tool-columns--aside {
+    grid-template-columns: minmax(0, 1fr) var(--tm-tool-side, 320px);
+}
+
 @container (max-width: 720px) {
     .tm-tool-columns {
         grid-template-columns: minmax(0, 1fr);
     }
-}
-
-/* The same, with the narrow column on the right (soundscape: effects beside the mix). */
-.tm-tool-columns--aside {
-    grid-template-columns: minmax(0, 1fr) var(--tm-tool-side, 320px);
 }

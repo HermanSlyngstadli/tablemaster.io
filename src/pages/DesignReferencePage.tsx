@@ -217,8 +217,8 @@ const LiveLibrary = () => {
                         ) : (
                             'You have no campaign yet; adding examples creates one. '
                         )}
-                        Keys come from the database and are never reused, so adding, removing and adding again
-                        gives new numbers.
+                        Keys come from the database and are never reused, so adding, removing and adding again gives new
+                        numbers.
                     </Body>
                     {(error || campaignError) && <Notice tone="error">{error || campaignError}</Notice>}
                     {entries.length > 0 ? (
@@ -230,7 +230,7 @@ const LiveLibrary = () => {
                             ))}
                         </Keys>
                     ) : (
-                        campaign && <Body>This campaign's library is empty.</Body>
+                        campaign && <Body>This campaign&apos;s library is empty.</Body>
                     )}
                     <Row>
                         <Button onClick={addExamples} disabled={busy}>

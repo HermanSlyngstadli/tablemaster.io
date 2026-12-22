@@ -40,9 +40,7 @@ const MapCard = styled(Card)`
     overflow: hidden;
     text-decoration: none;
     color: var(--ds-color-text-default);
-    transition:
-        box-shadow 0.2s ease-in-out,
-        transform 0.2s ease-in-out;
+    transition: box-shadow 0.2s ease-in-out, transform 0.2s ease-in-out;
 
     &:hover {
         box-shadow: var(--box-shadow-default);

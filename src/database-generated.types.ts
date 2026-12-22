@@ -106,6 +106,134 @@ export type Database = {
           },
         ]
       }
+      scene: {
+        Row: {
+          ambience_id: string | null
+          campaign_id: string
+          created_at: string
+          id: string
+          notes: string
+          position: number
+          session_id: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          ambience_id?: string | null
+          campaign_id: string
+          created_at?: string
+          id?: string
+          notes?: string
+          position?: number
+          session_id: string
+          title?: string
+          updated_at?: string
+        }
+        Update: {
+          ambience_id?: string | null
+          campaign_id?: string
+          created_at?: string
+          id?: string
+          notes?: string
+          position?: number
+          session_id?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scene_ambience_fkey"
+            columns: ["ambience_id", "campaign_id"]
+            isOneToOne: false
+            referencedRelation: "library_entry"
+            referencedColumns: ["id", "campaign_id"]
+          },
+          {
+            foreignKeyName: "scene_session_fkey"
+            columns: ["session_id", "campaign_id"]
+            isOneToOne: false
+            referencedRelation: "session"
+            referencedColumns: ["id", "campaign_id"]
+          },
+        ]
+      }
+      scene_entry: {
+        Row: {
+          campaign_id: string
+          entry_id: string
+          position: number
+          scene_id: string
+        }
+        Insert: {
+          campaign_id: string
+          entry_id: string
+          position?: number
+          scene_id: string
+        }
+        Update: {
+          campaign_id?: string
+          entry_id?: string
+          position?: number
+          scene_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scene_entry_entry_fkey"
+            columns: ["entry_id", "campaign_id"]
+            isOneToOne: false
+            referencedRelation: "library_entry"
+            referencedColumns: ["id", "campaign_id"]
+          },
+          {
+            foreignKeyName: "scene_entry_scene_fkey"
+            columns: ["scene_id", "campaign_id"]
+            isOneToOne: false
+            referencedRelation: "scene"
+            referencedColumns: ["id", "campaign_id"]
+          },
+        ]
+      }
+      session: {
+        Row: {
+          campaign_id: string
+          created_at: string
+          id: string
+          notes: string
+          number: number
+          scheduled_at: string | null
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          campaign_id: string
+          created_at?: string
+          id?: string
+          notes?: string
+          number?: number
+          scheduled_at?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Update: {
+          campaign_id?: string
+          created_at?: string
+          id?: string
+          notes?: string
+          number?: number
+          scheduled_at?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "session_campaign_id_fkey"
+            columns: ["campaign_id"]
+            isOneToOne: false
+            referencedRelation: "campaign"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shop: {
         Row: {
           campaign_id: string | null
@@ -229,6 +357,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      next_library_key: {
+        Args: { p_campaign_id: string; p_category: string }
+        Returns: number
       }
       owns_campaign: { Args: { target: string }; Returns: boolean }
     }

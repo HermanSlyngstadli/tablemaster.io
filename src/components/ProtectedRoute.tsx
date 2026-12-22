@@ -28,7 +28,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requir
         return (
             <WorkArea>
                 <PageHeader title="Admin" />
-                <Notice tone="error">This page is for admins. Your account doesn't have admin access.</Notice>
+                <Notice tone="error">This page is for admins. Your account doesn&apos;t have admin access.</Notice>
             </WorkArea>
         )
     }

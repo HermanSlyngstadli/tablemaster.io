@@ -7,7 +7,7 @@ import './design-tokens-build/tablemaster.css'
 import './styles/design.css'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { ProtectedRoute } from './components/ProtectedRoute'
-import { MainPage } from './pages/MainPage'
+import { MainPage, ToolsPage } from './pages/MainPage'
 import { AuthProvider } from './contexts/AuthContext'
 import { CampaignProvider } from './contexts/CampaignContext'
 import { LibraryProvider } from './contexts/LibraryContext'
@@ -30,6 +30,9 @@ const EditItemPage = lazy(() => import('./pages/EditItemPage').then((m) => ({ de
 const DesignReferencePage = lazy(() => import('./pages/DesignReferencePage').then((m) => ({ default: m.DesignReferencePage })))
 const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })))
 const LibraryEntryPage = lazy(() => import('./pages/LibraryEntryPage').then((m) => ({ default: m.LibraryEntryPage })))
+const SessionsPage = lazy(() => import('./pages/SessionsPage').then((m) => ({ default: m.SessionsPage })))
+const SessionPage = lazy(() => import('./pages/SessionPage').then((m) => ({ default: m.SessionPage })))
+const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then((m) => ({ default: m.CampaignsPage })))
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
 
 // /admin/shop/:id/... → /shop/:id/manage (or the same sub-page under /shop)
@@ -48,6 +51,10 @@ const router = createBrowserRouter([
                 path: '/',
                 element: <MainPage />,
             },
+            { path: '/tools', element: <ToolsPage /> },
+            { path: '/sessions', element: <SessionsPage /> },
+            { path: '/sessions/:number', element: <SessionPage /> },
+            { path: '/campaigns', element: <CampaignsPage /> },
             {
                 path: '/name-generator',
                 element: <NameGeneratorPage />,
@@ -173,6 +180,10 @@ const router = createBrowserRouter([
 // One title per page, so tabs, history and screen readers can tell pages apart.
 // Most specific patterns first.
 const PAGE_TITLES: [RegExp, string][] = [
+    [/^\/tools/, 'Tools'],
+    [/^\/sessions\/.+/, 'Session'],
+    [/^\/sessions/, 'Sessions'],
+    [/^\/campaigns/, 'Campaigns'],
     [/^\/name-generator/, 'Name generator'],
     [/^\/map\/makonos/, 'Makonos map'],
     [/^\/map\/ankreal/, 'Ankreal map'],

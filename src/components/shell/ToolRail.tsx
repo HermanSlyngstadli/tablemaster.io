@@ -1,12 +1,13 @@
 import React from 'react'
-import { NavLink } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import styled from 'styled-components'
+import { useAuth } from '../../contexts/AuthContext'
 import { CartIcon } from '../icons/CartIcon'
 import { DiceIcon } from '../icons/DiceIcon'
 import { HomeIcon } from '../icons/HomeIcon'
 import { MapIcon } from '../icons/MapIcon'
 import { NoteIcon } from '../icons/NoteIcon'
-import { Library } from 'lucide-react'
+import { CalendarDays, LayoutGrid, Library } from 'lucide-react'
 
 const ICON_SIZE = 22
 
@@ -87,6 +88,19 @@ const Item = styled(NavLink)`
         min-height: 52px;
         padding: var(--tm-space-xs) 0;
     }
+
+    /* The tools sit in the rail on desktop and tablet; phones get one Tools tab. */
+    &[data-only='wide'] {
+        @media (max-width: 767px) {
+            display: none;
+        }
+    }
+
+    &[data-only='phone'] {
+        @media (min-width: 768px) {
+            display: none;
+        }
+    }
 `
 
 type RailItem = {
@@ -96,11 +110,10 @@ type RailItem = {
     end?: boolean
 }
 
-// `end` keeps Home from matching every route; the tools stay active on their
-// sub-pages too (/map/fantasy highlights Maps).
-const HOME: RailItem = { to: '/', label: 'Home', icon: <HomeIcon color="currentColor" size={ICON_SIZE} />, end: true }
-
+// `end` keeps Campaign from matching every route; the tools stay active on
+// their sub-pages too (/map/fantasy highlights Maps).
 const LIBRARY: RailItem = { to: '/library', label: 'Library', icon: <Library size={ICON_SIZE} aria-hidden /> }
+const SESSIONS: RailItem = { to: '/sessions', label: 'Sessions', icon: <CalendarDays size={ICON_SIZE} aria-hidden /> }
 
 const TOOLS: RailItem[] = [
     { to: '/map', label: 'Maps', icon: <MapIcon color="currentColor" size={ICON_SIZE} /> },
@@ -109,18 +122,39 @@ const TOOLS: RailItem[] = [
     { to: '/shop', label: 'Shops', icon: <CartIcon color="currentColor" size={ICON_SIZE} /> },
 ]
 
-const renderItem = (item: RailItem) => (
-    <Item key={item.to} to={item.to} end={item.end}>
+const isToolPath = (path: string) =>
+    path === '/tools' || TOOLS.some((t) => path === t.to || path.startsWith(`${t.to}/`))
+
+const renderItem = (item: RailItem, only?: 'wide' | 'phone') => (
+    <Item key={item.to} to={item.to} end={item.end} data-only={only}>
         {item.icon}
         <span>{item.label}</span>
     </Item>
 )
 
-export const ToolRail = () => (
-    <Rail aria-label="Main">
-        {renderItem(HOME)}
-        {renderItem(LIBRARY)}
-        <Divider />
-        {TOOLS.map(renderItem)}
-    </Rail>
-)
+export const ToolRail = () => {
+    const { user } = useAuth()
+    const { pathname } = useLocation()
+    // Signed out there is no campaign; the first item is the tools home.
+    const home: RailItem = {
+        to: '/',
+        label: user ? 'Campaign' : 'Home',
+        icon: <HomeIcon color="currentColor" size={ICON_SIZE} />,
+        end: true,
+    }
+    const onTool = isToolPath(pathname)
+    return (
+        <Rail aria-label="Main">
+            {renderItem(home)}
+            {renderItem(SESSIONS)}
+            {renderItem(LIBRARY)}
+            <Divider />
+            {TOOLS.map((t) => renderItem(t, 'wide'))}
+            {/* A plain Link: NavLink would set aria-current itself, only on /tools. */}
+            <Item as={Link} to="/tools" data-only="phone" aria-current={onTool ? 'page' : undefined}>
+                <LayoutGrid size={ICON_SIZE} aria-hidden />
+                <span>Tools</span>
+            </Item>
+        </Rail>
+    )
+}

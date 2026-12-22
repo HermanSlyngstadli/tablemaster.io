@@ -13,6 +13,23 @@ import { generateRoads } from '../../mapgen/roads'
 import { resolveNamingStyle } from '../../mapgen/naming'
 import { createRng } from '../../mapgen/rng'
 import { RenderOptions } from '../../mapgen/renderOptions'
+import type { NamingStyle } from '../../mapgen/naming'
+import { KeyedLink } from '../keys/KeyedLink'
+import { KeyedEntry } from '../keys/keys'
+import { Button } from '../Button'
+
+/** A settlement as the naming panel needs it. */
+export type PlaceToName = { cell: number; tier: SettlementTier; name: string; style: NamingStyle }
+
+/**
+ * Places named in the library, by settlement: `${cell}:${generated name}`.
+ * The generated name is part of the key so a name only sticks to the same
+ * settlement on the same map, not to whatever lands on that cell after the
+ * seed or the dials change.
+ */
+export type PlaceNames = Map<string, KeyedEntry>
+
+export const placeKey = (cell: number, generatedName: string) => `${cell}:${generatedName}`
 
 // A different tone from both the ocean (SHALLOW_WATER_COLOR) and the old
 // river color — lakes read as a distinct freshwater body, not just "more
@@ -70,6 +87,8 @@ interface MarkerInfo {
     title: string
     subtitle: string
     lines: string[]
+    /** Set for settlements, which can be named. */
+    place?: PlaceToName
 }
 
 // A tiny deterministic hash (not the map's seeded RNG — this is a display-only
@@ -174,6 +193,22 @@ const InfoPanelLine = styled.p`
     font-size: 0.85rem;
 `
 
+const InfoPanelPlace = styled.div`
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--tm-space-sm);
+    margin-top: var(--tm-space-md);
+    padding-top: var(--tm-space-md);
+    border-top: 1px solid var(--tm-hairline);
+
+    p {
+        margin: 0;
+        font-size: 0.85rem;
+        color: var(--tm-ink-muted);
+    }
+`
+
 type Transform = { x: number; y: number; scale: number }
 
 // Clamps one axis of the pan offset so the map's content rectangle always
@@ -193,7 +228,17 @@ function clampTransform(t: Transform, viewportWidth: number, viewportHeight: num
     }
 }
 
-export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOptions: RenderOptions }) => {
+type MapCanvasProps = {
+    model: MapModel
+    renderOptions: RenderOptions
+    places?: PlaceNames
+    /** Opens the naming panel; left out when naming isn't possible (signed out). */
+    onNamePlace?: (place: PlaceToName) => void
+    /** Shown in a settlement's card when onNamePlace is left out. */
+    namingHint?: string
+}
+
+export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHint }: MapCanvasProps) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, scale: 1 })
@@ -329,6 +374,10 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
             rng
         )
     }, [model, settlementSites, states, regions])
+
+    // What a settlement is called on the map: its library name, if it has one.
+    const placeEntry = (settlement: Settlement) => places?.get(placeKey(settlement.cell, settlement.name))
+    const shownName = (settlement: Settlement) => placeEntry(settlement)?.name ?? settlement.name
 
     // Dungeons, ruins, shrines, camps, landmarks — scored per-type against
     // terrain/biome and distance from settlements (computed once and shared
@@ -602,9 +651,10 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
                     ctx.globalAlpha = style.labelOpacity
                     ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
                     ctx.lineWidth = 3
-                    ctx.strokeText(settlement.name, screenX + style.radius + 4, screenY)
+                    const label = shownName(settlement)
+                    ctx.strokeText(label, screenX + style.radius + 4, screenY)
                     ctx.fillStyle = '#1b1b1b'
-                    ctx.fillText(settlement.name, screenX + style.radius + 4, screenY)
+                    ctx.fillText(label, screenX + style.radius + 4, screenY)
                     ctx.globalAlpha = 1
                 }
             }
@@ -638,6 +688,7 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
         regions,
         states,
         pointsOfInterest,
+        places,
         renderOptions.showCellBorders,
         renderOptions.showCoastline,
         renderOptions.showRivers,
@@ -689,8 +740,18 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
         return lines
     }
 
+    const styleFor = (cell: number) =>
+        resolveNamingStyle(
+            cell,
+            states.owner,
+            states.states.map((st) => st.namingStyle),
+            regions.owner,
+            regions.regions.map((r) => r.namingStyle)
+        )
+
     const buildSettlementInfo = (settlement: Settlement): MarkerInfo => ({
         title: settlement.name,
+        place: { cell: settlement.cell, tier: settlement.tier, name: settlement.name, style: styleFor(settlement.cell) },
         subtitle: `${capitalize(settlement.tier)} · population ~${estimatePopulation(
             settlement.cell,
             settlement.tier
@@ -766,6 +827,10 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
         setSelected(closest)
     }
 
+    // The card is a snapshot, but its name and key follow the library, so
+    // naming the place updates the open card.
+    const selectedEntry = selected?.place ? places?.get(placeKey(selected.place.cell, selected.place.name)) : undefined
+
     return (
         <Container ref={containerRef}>
             <StyledCanvas
@@ -784,7 +849,7 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
                     <ul aria-label="Settlements">
                         {settlements.map((s) => (
                             <li key={`s-${s.cell}`}>
-                                {s.name}, {s.tier}
+                                {shownName(s)}, {s.tier}
                             </li>
                         ))}
                     </ul>
@@ -814,10 +879,10 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
                 )}
             </div>
             {selected && (
-                <InfoPanel>
+                <InfoPanel id="map-marker-card">
                     <InfoPanelHeader>
                         <div>
-                            <InfoPanelTitle>{selected.title}</InfoPanelTitle>
+                            <InfoPanelTitle>{selectedEntry?.name ?? selected.title}</InfoPanelTitle>
                             <InfoPanelSubtitle>{selected.subtitle}</InfoPanelSubtitle>
                         </div>
                         <InfoPanelCloseButton onClick={() => setSelected(null)} aria-label="Close">
@@ -827,6 +892,22 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
                     {selected.lines.map((line, i) => (
                         <InfoPanelLine key={i}>{line}</InfoPanelLine>
                     ))}
+                    {selected.place && (
+                        <InfoPanelPlace>
+                            {selectedEntry ? (
+                                <>
+                                    <p>In your library as</p>
+                                    <KeyedLink entry={selectedEntry} dense />
+                                </>
+                            ) : onNamePlace ? (
+                                <Button type="button" onClick={() => selected.place && onNamePlace(selected.place)}>
+                                    Name this place
+                                </Button>
+                            ) : (
+                                namingHint && <p>{namingHint}</p>
+                            )}
+                        </InfoPanelPlace>
+                    )}
                 </InfoPanel>
             )}
         </Container>

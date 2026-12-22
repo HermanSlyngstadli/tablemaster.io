@@ -234,7 +234,13 @@ export const EditShopPage = () => {
 
                     <ButtonGroup>
                         <Button disabled={saving} type="submit">
-                            {saving ? (isNewShop ? 'Creating…' : 'Saving…') : isNewShop ? 'Create shop' : 'Save changes'}
+                            {saving
+                                ? isNewShop
+                                    ? 'Creating…'
+                                    : 'Saving…'
+                                : isNewShop
+                                ? 'Create shop'
+                                : 'Save changes'}
                         </Button>
                         <ButtonLink to={back.to}>Cancel</ButtonLink>
                     </ButtonGroup>

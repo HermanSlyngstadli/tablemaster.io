@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import styled from 'styled-components'
 import { Field, Label, Textarea, Textfield } from '@digdir/designsystemet-react'
 import { Pencil, Trash2 } from 'lucide-react'
@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useLibrary } from '../contexts/LibraryContext'
 import { openLinkFor } from '../services/library'
 import { getShopIdForEntry } from '../services/shops'
+import { listUsage } from '../services/sessions'
 import { KEY_CATEGORIES, KeyCategory, keyCode } from '../components/keys/keys'
 import { KeyBadge } from '../components/keys/KeyBadge'
 import { Button, ButtonLink } from '../components/Button'
@@ -18,6 +19,21 @@ const KeyLine = styled.span`
     display: inline-flex;
     align-items: center;
     gap: var(--tm-space-sm);
+`
+
+const UsedIn = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: var(--tm-space-xs);
+
+    ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--tm-space-xs) var(--tm-space-lg);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
 `
 
 const Description = styled.p`
@@ -93,7 +109,7 @@ export const LibraryEntryPage = () => {
     const { code = '' } = useParams<{ code: string }>()
     const navigate = useNavigate()
     const { user, loading: authLoading } = useAuth()
-    const { findByCode, loading, update, remove } = useLibrary()
+    const { findByCode, entries, loading, update, remove } = useLibrary()
     const row = findByCode(code)
 
     const [editing, setEditing] = useState(false)
@@ -117,6 +133,20 @@ export const LibraryEntryPage = () => {
             cancelled = true
         }
     }, [rowId, isShop])
+
+    // Where it's used: "Session 4, scene 2".
+    const [usage, setUsage] = useState<{ label: string; to: string }[] | null>(null)
+    useEffect(() => {
+        setUsage(null)
+        if (!rowId) return
+        let cancelled = false
+        listUsage(rowId)
+            .then((list) => !cancelled && setUsage(list))
+            .catch(() => !cancelled && setUsage([]))
+        return () => {
+            cancelled = true
+        }
+    }, [rowId])
 
     // Leave edit and delete when moving to another entry.
     useEffect(() => {
@@ -150,7 +180,14 @@ export const LibraryEntryPage = () => {
 
     const category = row.category as KeyCategory
     const keyText = keyCode({ category, number: row.number })
-    const tool = shopId ? { to: `/shop/${shopId}/manage`, label: 'shop' } : openLinkFor(row)
+    // A place named on a map opens that map.
+    const placeMap = (row.data as { map?: { entry?: string | null } } | null)?.map?.entry
+    const mapRow = placeMap ? entries.find((e) => e.id === placeMap) : undefined
+    const tool = shopId
+        ? { to: `/shop/${shopId}/manage`, label: 'shop' }
+        : mapRow
+        ? { to: `/map/fantasy?open=${keyCode({ category: 'M', number: mapRow.number })}`, label: 'map' }
+        : openLinkFor(row)
 
     const startEditing = () => {
         setForm({ name: row.name, description: row.description ?? '', tags: row.tags.join(', ') })
@@ -297,6 +334,18 @@ export const LibraryEntryPage = () => {
                                     <li key={tag}>{tag}</li>
                                 ))}
                             </Tags>
+                        )}
+                        {usage && usage.length > 0 && (
+                            <UsedIn className="tm-numerals">
+                                <span className="tm-label">Used in</span>
+                                <ul>
+                                    {usage.map((u) => (
+                                        <li key={u.to}>
+                                            <Link to={u.to}>{u.label}</Link>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </UsedIn>
                         )}
                         <Meta className="tm-numerals">
                             Saved <time dateTime={row.created_at}>{formatDate(row.created_at)}</time>
