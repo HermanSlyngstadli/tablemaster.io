@@ -3,7 +3,6 @@ import styled from 'styled-components'
 import { Card, Heading, Paragraph } from '@digdir/designsystemet-react'
 import { MainContent } from '../components/MainContent'
 import { PageContainer } from '../components/PageContainer'
-import { SideNavigation } from '../components/SideNavigation'
 import { MapIcon } from '../components/icons/MapIcon'
 import makonosThumb from '../assets/map-card-makonos.jpg'
 import pirateThumb from '../assets/map-card-pirat.jpg'
@@ -41,9 +40,7 @@ const MapCard = styled(Card)`
     overflow: hidden;
     text-decoration: none;
     color: var(--ds-color-text-default);
-    transition:
-        box-shadow 0.2s ease-in-out,
-        transform 0.2s ease-in-out;
+    transition: box-shadow 0.2s ease-in-out, transform 0.2s ease-in-out;
 
     &:hover {
         box-shadow: var(--box-shadow-default);
@@ -104,7 +101,6 @@ const maps = [
 export const MapLandingPage = () => {
     return (
         <PageContainer>
-            <SideNavigation />
             <MainContent>
                 <PageHeading level={1} data-size="lg">
                     Maps

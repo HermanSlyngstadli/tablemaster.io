@@ -1,28 +1,35 @@
 import React, { useState } from 'react'
 import styled from 'styled-components'
 import { useAuth } from '../contexts/AuthContext'
-import { PageContainer } from '../components/PageContainer'
 import { Button } from '../components/Button'
-import { Heading2, Paragraph } from '../components/Typography'
-import { GridContainer, GridItem } from '../components/Grid'
-import { Alert } from '@digdir/designsystemet-react'
+import { Notice } from '../components/Notice'
+import { Panel } from '../components/Panel'
+import { WorkArea } from '../components/WorkArea'
 
-const FormCard = styled.div`
-    background-color: var(--panel-bg-color);
-    border-radius: var(--panel-border-radius);
-    padding: 2rem;
-    box-shadow: var(--box-shadow-default);
-    max-width: 500px;
-    margin: 0 auto;
+const LoginPanel = styled(Panel)`
+    display: flex;
+    flex-direction: column;
+    gap: var(--tm-space-lg);
+    width: 100%;
+    max-width: 440px;
+    margin: var(--tm-space-2xl) auto 0;
+    padding: var(--tm-space-2xl);
+    text-align: center;
+
+    h1 {
+        margin: 0;
+        font: var(--tm-type-headline);
+    }
+
+    p {
+        margin: 0;
+        font: var(--tm-type-body);
+        color: var(--tm-ink-muted);
+    }
 `
 
 const GoogleButton = styled(Button)`
     width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.75rem;
-    margin-top: 1rem;
 `
 
 const GoogleIcon = () => (
@@ -66,38 +73,16 @@ export const LoginPage = () => {
     }
 
     return (
-        <PageContainer>
-            <GridContainer>
-                <GridItem large="span 12">
-                    <div style={{ marginTop: '4rem', display: 'flex', justifyContent: 'center' }}>
-                        <FormCard>
-                            <Heading2 style={{ marginBottom: '2rem', textAlign: 'center' }}>Admin Login</Heading2>
-
-                            {error && (
-                                <Alert data-color="danger" style={{ marginBottom: '1.5rem' }}>
-                                    {error}
-                                </Alert>
-                            )}
-
-                            <GoogleButton onClick={handleGoogleSignIn} disabled={loading}>
-                                <GoogleIcon />
-                                {loading ? 'Signing in...' : 'Sign in with Google'}
-                            </GoogleButton>
-
-                            <Paragraph
-                                style={{
-                                    marginTop: '1.5rem',
-                                    textAlign: 'center',
-                                    fontSize: '0.875rem',
-                                    color: '#666',
-                                }}
-                            >
-                                Use your Google account to access the admin panel
-                            </Paragraph>
-                        </FormCard>
-                    </div>
-                </GridItem>
-            </GridContainer>
-        </PageContainer>
+        <WorkArea>
+            <LoginPanel>
+                <h1>Admin login</h1>
+                <p>Sign in with the Google account that has admin access.</p>
+                {error && <Notice tone="error">{error}</Notice>}
+                <GoogleButton variant="ghost" onClick={handleGoogleSignIn} disabled={loading}>
+                    <GoogleIcon />
+                    {loading ? 'Signing in…' : 'Sign in with Google'}
+                </GoogleButton>
+            </LoginPanel>
+        </WorkArea>
     )
 }

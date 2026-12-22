@@ -1,9 +1,8 @@
 import React from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
-import { PageContainer } from './PageContainer'
-import { Heading2, Paragraph } from './Typography'
-import { Spinner } from '@digdir/designsystemet-react'
+import { Notice } from './Notice'
+import { PageHeader, StatusMessage, WorkArea } from './WorkArea'
 
 interface ProtectedRouteProps {
     children: React.ReactNode
@@ -15,10 +14,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requir
 
     if (loading) {
         return (
-            <PageContainer>
-                <Heading2>Loading...</Heading2>
-                <Spinner aria-label="loading" />
-            </PageContainer>
+            <WorkArea>
+                <StatusMessage role="status">Checking your sign-in…</StatusMessage>
+            </WorkArea>
         )
     }
 
@@ -28,10 +26,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requir
 
     if (requireAdmin && !isAdmin) {
         return (
-            <PageContainer>
-                <Heading2 style={{ color: 'red' }}>Access Denied</Heading2>
-                <Paragraph>You need admin privileges to access this page.</Paragraph>
-            </PageContainer>
+            <WorkArea>
+                <PageHeader title="Admin" />
+                <Notice tone="error">This page is for admins. Your account doesn&apos;t have admin access.</Notice>
+            </WorkArea>
         )
     }
 

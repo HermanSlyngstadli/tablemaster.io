@@ -8,8 +8,7 @@ export const getAllShops = async () => {
         .returns<Database['public']['Tables']['shop']['Row'][]>()
 
     if (error) {
-        console.error('Supabase error:', error.message)
-        return []
+        throw new Error(`Couldn't load shops: ${error.message}`)
     }
 
     return items

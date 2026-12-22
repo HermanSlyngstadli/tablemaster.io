@@ -1,26 +1,19 @@
-import React from 'react'
-import { GridContainer, GridItem } from '../components/Grid'
-import { PageContainer } from '../components/PageContainer'
-import { MapIcon } from '../components/icons/MapIcon'
-import { SideNavigation } from '../components/SideNavigation'
-import { Card, Heading } from '@digdir/designsystemet-react'
+import { ToolGrid } from '../components/ToolGrid'
+import { PageHeader, WorkArea } from '../components/WorkArea'
+import { useAuth } from '../contexts/AuthContext'
+import { CampaignHome } from './CampaignHome'
 
+/** /tools: every tool, for the phone's Tools tab and signed-out visitors. */
+export const ToolsPage = ({ title = 'Tools' }: { title?: string }) => (
+    <WorkArea>
+        <PageHeader title={title} description="Tools for preparing and running your tabletop sessions." />
+        <ToolGrid />
+    </WorkArea>
+)
+
+/** Signed in, home is your campaign; signed out, it's the tools. */
 export const MainPage = () => {
-    return (
-        <PageContainer>
-            <SideNavigation />
-            <GridContainer>
-                <GridItem large={'span 4'} small={'span 12'}>
-                    <Card asChild>
-                        <a href={'/shop'}>
-                            <Heading level={2} data-size="xs">
-                                <MapIcon />
-                                Shops
-                            </Heading>
-                        </a>
-                    </Card>
-                </GridItem>
-            </GridContainer>
-        </PageContainer>
-    )
+    const { user, loading } = useAuth()
+    if (loading) return null
+    return user ? <CampaignHome /> : <ToolsPage title="TableMaster" />
 }

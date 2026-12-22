@@ -11,7 +11,9 @@ base="https://raw.githubusercontent.com/remvze/moodist/main/public/sounds"
 for f in rain/light-rain rain/rain-on-leaves rain/heavy-rain rain/rain-on-tent rain/rain-on-window rain/thunder \
          nature/wind nature/wind-in-trees nature/howling-wind nature/droplets \
          animals/wolf animals/owl animals/crows animals/horse-gallop animals/seagulls \
-         things/singing-bowl things/bubbles; do
+         things/singing-bowl things/bubbles \
+         nature/campfire nature/river nature/waterfall \
+         places/cafe places/restaurant places/crowded-bar urban/crowd; do
     out="public/sounds/$(basename "$f").mp3"
     [ -f "$out" ] && continue
     echo "Downloading $f"

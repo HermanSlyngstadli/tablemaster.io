@@ -6,7 +6,7 @@ import { TemplateName, TEMPLATES } from '../../mapgen/heightmap'
 import { RenderOptions } from '../../mapgen/renderOptions'
 
 const Panel = styled.aside`
-    width: 280px;
+    width: 300px;
     flex-shrink: 0;
     /* A flex item that's itself flex-direction: column defaults to
        min-height: auto, which lets it grow to fit all its content instead
@@ -15,8 +15,15 @@ const Panel = styled.aside`
     min-height: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--ds-color-border-subtle);
-    background: var(--ds-color-background-default);
+    border-right: 1px solid var(--tm-hairline);
+    background: var(--tm-surface);
+
+    @media (max-width: 767px) {
+        width: auto;
+        flex: 1;
+        border-right: none;
+        border-top: 1px solid var(--tm-hairline);
+    }
 `
 
 // Stays put while the sections below scroll, so the primary action and the
@@ -27,7 +34,7 @@ const Header = styled.div`
     display: flex;
     flex-direction: column;
     gap: 12px;
-    border-bottom: 1px solid var(--ds-color-border-subtle);
+    border-bottom: 1px solid var(--tm-hairline);
 `
 
 const SeedRow = styled.div`
@@ -35,7 +42,7 @@ const SeedRow = styled.div`
     align-items: center;
     gap: 8px;
     font-size: 0.8rem;
-    color: var(--ds-color-text-subtle);
+    color: var(--tm-ink-muted);
 `
 
 const SeedInput = styled.input`
@@ -44,10 +51,10 @@ const SeedInput = styled.input`
     padding: 4px 8px;
     font: inherit;
     font-variant-numeric: tabular-nums;
-    color: var(--ds-color-text-default);
+    color: var(--tm-ink);
     background: transparent;
-    border: 1px solid var(--ds-color-border-subtle);
-    border-radius: var(--ds-border-radius-md);
+    border: 1px solid var(--tm-hairline);
+    border-radius: var(--tm-radius-control);
 
     &:focus-visible {
         outline: 2px solid var(--ds-color-focus-outer, var(--ds-color-accent-base-default));
@@ -85,7 +92,7 @@ const LayerSettings = styled.div`
     gap: 12px;
     margin-left: 10px;
     padding-left: 14px;
-    border-left: 2px solid var(--ds-color-border-subtle);
+    border-left: 2px solid var(--tm-hairline);
 `
 
 const DialGroup = styled.label`
@@ -93,7 +100,7 @@ const DialGroup = styled.label`
     flex-direction: column;
     gap: 4px;
     font-size: 0.85rem;
-    color: var(--ds-color-text-default);
+    color: var(--tm-ink);
 `
 
 const DialHeader = styled.span`
@@ -102,7 +109,7 @@ const DialHeader = styled.span`
 `
 
 const DialValue = styled.span`
-    color: var(--ds-color-text-subtle);
+    color: var(--tm-ink-muted);
     font-variant-numeric: tabular-nums;
 `
 
@@ -227,6 +234,8 @@ type Props = {
     onReset: () => void
     renderOptions: RenderOptions
     onRenderOptionsChange: (options: RenderOptions) => void
+    /** Saving to the library, under the main action. */
+    saveSlot?: React.ReactNode
 }
 
 export const DialsPanel = ({
@@ -236,6 +245,7 @@ export const DialsPanel = ({
     onReset,
     renderOptions,
     onRenderOptionsChange,
+    saveSlot,
 }: Props) => {
     const set = <K extends keyof MapConfig>(key: K, value: MapConfig[K]) => onChange({ ...config, [key]: value })
     const setRender = <K extends keyof RenderOptions>(key: K, value: RenderOptions[K]) =>
@@ -245,6 +255,7 @@ export const DialsPanel = ({
         <Panel aria-label="Map settings">
             <Header>
                 <Button onClick={onRandomizeSeed}>Generate new map</Button>
+                {saveSlot}
                 <SeedField seed={config.seed} onChange={(seed) => set('seed', seed)} />
                 <Button variant="tertiary" data-size="sm" onClick={onReset}>
                     Reset settings

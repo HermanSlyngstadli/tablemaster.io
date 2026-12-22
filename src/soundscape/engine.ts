@@ -1,25 +1,28 @@
 // Dynamic soundscape mixer (Web Audio). The UI sets a few high-level values —
-// rain/wind/thunder intensity and where you are — and the engine turns them
+// how intense each element is and where you are — and the engine turns them
 // into layer volumes, gusts, thunder strikes and room acoustics.
 //
 // Signal graph:
 //
-//   rain/wind layers ─┐            ┌─> dry ─────────────┐
-//   (wind via gust    ├─> outdoor ─┤   (low-pass by     ├─> master ─> out
-//    filter+gain)     │   bus      └─> room / cave      │
-//   thunder strikes ──┘                reverb sends ────┤
-//   local layers (rain on tent/window, cave drips) ─────┘  (not muffled)
+//   outdoor layers (rain, wind, water) ─┐          ┌─> dry ─────────────┐
+//   (gusty elements via filter + gain)  ├─> outdoor┤   (low-pass by     ├─> master ─> out
+//   thunder strikes, outdoor effects ───┘   bus    └─> room / cave      │
+//                                                      reverb sends ────┤
+//   local layers (fire, crowd, rain on tent/window, cave drips) ───────┘  (not muffled)
+//
+// Sounds load when first needed: decoded audio is large (~1 MB per second of
+// stereo), so a 25-minute library would take ~600 MB if loaded up front.
 
 import {
     CONTEXTS,
-    ELEMENTS,
-    allFiles,
+    ELEMENT_KEYS,
+    elementDef,
+    elementFiles,
+    evalCurve,
     type ContextKey,
     type Curve,
     type Effect,
     type ElementKey,
-    type EventElement,
-    type LoopElement,
     type SoundscapeSettings,
 } from './definitions'
 
@@ -27,15 +30,12 @@ const TICK_MS = 200
 const SMOOTH = 0.35 // seconds; time constant for slider changes
 const CONTEXT_SMOOTH = 0.7 // walking into a cave takes a moment
 
-export const evalCurve = (curve: Curve, x: number): number => {
-    if (x <= curve[0][0]) return curve[0][1]
-    for (let i = 1; i < curve.length; i++) {
-        const [x1, y1] = curve[i]
-        const [x0, y0] = curve[i - 1]
-        if (x <= x1) return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0)
-    }
-    return curve[curve.length - 1][1]
-}
+// Every looping layer is levelled to this loudness before its curve applies,
+// so curves describe the mix rather than how loud each recording happened to
+// be (the quietest and loudest loops differ ~25x).
+const LOOP_LEVEL = 0.03
+// Effects are levelled to this, then scaled by their own `gain`.
+const EFFECT_LEVEL = 0.05
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -51,9 +51,8 @@ const makeImpulse = (ctx: AudioContext, seconds: number, decay: number) => {
     return buffer
 }
 
-// Find where the individual claps start in a thunder recording, so strikes can
-// be cut from it instead of looping the whole file.
-const findOnsets = (buffer: AudioBuffer): number[] => {
+// RMS level of each 50 ms window of a recording.
+const windowRms = (buffer: AudioBuffer): number[] => {
     const data = buffer.getChannelData(0)
     const win = Math.floor(buffer.sampleRate * 0.05)
     const rms: number[] = []
@@ -62,13 +61,20 @@ const findOnsets = (buffer: AudioBuffer): number[] => {
         for (let j = i; j < i + win; j++) sum += data[j] * data[j]
         rms.push(Math.sqrt(sum / win))
     }
+    return rms
+}
+
+// Find where individual sounds start in a recording (thunder claps, howls),
+// so they can be cut from it instead of playing the whole file.
+const findOnsets = (buffer: AudioBuffer): number[] => {
+    const rms = windowRms(buffer)
     const mean = rms.reduce((a, b) => a + b, 0) / rms.length
     const sd = Math.sqrt(rms.reduce((a, b) => a + (b - mean) ** 2, 0) / rms.length)
     const threshold = mean + 1.2 * sd
     const onsets: number[] = []
     let last = -Infinity
     for (let i = 1; i < rms.length; i++) {
-        const t = (i * win) / buffer.sampleRate
+        const t = i * 0.05
         if (rms[i] > threshold && rms[i - 1] <= threshold && t - last > 3) {
             onsets.push(Math.max(0, t - 0.15))
             last = t
@@ -80,31 +86,29 @@ const findOnsets = (buffer: AudioBuffer): number[] => {
 // Typical level of the audible part of a recording: RMS of its louder half of
 // 50 ms windows, so silent gaps between calls don't drag it down.
 const loudness = (buffer: AudioBuffer): number => {
-    const data = buffer.getChannelData(0)
-    const win = Math.floor(buffer.sampleRate * 0.05)
-    const levels: number[] = []
-    for (let i = 0; i + win < data.length; i += win) {
-        let sum = 0
-        for (let j = i; j < i + win; j++) sum += data[j] * data[j]
-        levels.push(Math.sqrt(sum / win))
-    }
-    levels.sort((a, b) => a - b)
+    const levels = windowRms(buffer).sort((a, b) => a - b)
     const loud = levels.slice(Math.floor(levels.length / 2))
     return loud.reduce((a, b) => a + b, 0) / Math.max(1, loud.length)
 }
 
-// Effects are levelled to this, then scaled by their own `gain`. Source
-// recordings differ ~13x in level (a faint owl vs. a loud singing bowl).
-const EFFECT_LEVEL = 0.05
+type LayerNode = { gain: GainNode; curve: Curve; level: number; where?: Partial<Record<ContextKey, number>> }
 
-type LayerNode = { gain: GainNode; curve: Curve; where?: Partial<Record<ContextKey, number>> }
+type ElementState = {
+    status: 'loading' | 'ready'
+    ready: Promise<void>
+    layers: LayerNode[]
+    // Gusty elements route through these; one chain per bus they feed.
+    gustChains: { filter: BiquadFilterNode; gain: GainNode }[]
+    gust: number
+}
 
 export class SoundscapeEngine {
     private ctx: AudioContext | null = null
     private buffers = new Map<string, AudioBuffer>()
+    private loads = new Map<string, Promise<AudioBuffer>>()
     private sources: AudioBufferSourceNode[] = []
-    private layers: Record<string, LayerNode[]> = {}
-    private ambience: { gain: GainNode; file: string }[] = []
+    private elements: Partial<Record<ElementKey, ElementState>> = {}
+    private ambience = new Map<string, GainNode>()
     private nodes!: {
         master: GainNode
         outdoor: GainNode
@@ -114,16 +118,19 @@ export class SoundscapeEngine {
         caveSend: GainNode
         localRoomSend: GainNode
         localCaveSend: GainNode
-        windFilter: BiquadFilterNode
-        windGust: GainNode
     }
     private settings: SoundscapeSettings
     private volume = 0.8
-    private drift: Record<ElementKey, number> = { rain: 0, wind: 0, thunder: 0 }
-    private gust = 0
-    private thunderOnsets: number[] = []
+    private drift = Object.fromEntries(ELEMENT_KEYS.map((k) => [k, 0])) as Record<ElementKey, number>
     private nextStrike = Infinity
     private timer: number | undefined
+    private onsetCache = new Map<string, number[]>()
+    private loudnessCache = new Map<string, number>()
+
+    // Called whenever the set of elements still loading changes, and when a
+    // sound fails to load after start.
+    onLoadingChange?: (loading: ElementKey[]) => void
+    onError?: (message: string) => void
 
     constructor(settings: SoundscapeSettings) {
         this.settings = settings
@@ -142,19 +149,16 @@ export class SoundscapeEngine {
         // created here (from the Start button), not in the constructor.
         const ctx = new AudioContext()
         this.ctx = ctx
-
-        const files = allFiles()
-        let loaded = 0
-        await Promise.all(
-            files.map(async (file) => {
-                const res = await fetch(`/sounds/${file}.mp3`)
-                if (!res.ok) throw new Error(`Missing sound: /sounds/${file}.mp3`)
-                this.buffers.set(file, await ctx.decodeAudioData(await res.arrayBuffer()))
-                onProgress?.(++loaded, files.length)
-            })
-        )
-
         this.buildGraph(ctx)
+
+        // Only what the current settings need; the rest loads on demand.
+        const keys = ELEMENT_KEYS.filter((k) => this.settings[k] > 0)
+        const files = [...new Set([...keys.flatMap(elementFiles), ...this.ambienceFiles(this.settings.context)])]
+        let loaded = 0
+        onProgress?.(0, files.length)
+        await Promise.all(files.map((f) => this.load(f).then(() => onProgress?.(++loaded, files.length))))
+        await Promise.all([...keys.map((k) => this.ensureElement(k)), this.ensureAmbience(this.settings.context)])
+
         this.applyAll(0.05)
         // Dev-only handle for poking at the mix from the console / tests.
         if (import.meta.env.DEV) (window as unknown as { __soundscape?: unknown }).__soundscape = this
@@ -180,6 +184,8 @@ export class SoundscapeEngine {
         if (settings.thunder > prev.thunder + 0.05) {
             this.nextStrike = Math.min(this.nextStrike, this.ctx.currentTime + 1.5 + Math.random() * 3)
         }
+        for (const key of ELEMENT_KEYS) if (settings[key] > 0) this.background(this.ensureElement(key))
+        if (settings.context !== prev.context) this.background(this.ensureAmbience(settings.context))
         this.applyAll(settings.context !== prev.context ? CONTEXT_SMOOTH : SMOOTH)
     }
 
@@ -188,7 +194,7 @@ export class SoundscapeEngine {
         if (this.ctx) this.nodes.master.gain.setTargetAtTime(volume, this.ctx.currentTime, 0.1)
     }
 
-    // -- setup ---------------------------------------------------------------
+    // -- loading -------------------------------------------------------------
 
     private get audio(): AudioContext {
         if (!this.ctx) throw new Error('Soundscape not started')
@@ -200,6 +206,81 @@ export class SoundscapeEngine {
         if (!buffer) throw new Error(`Sound not loaded: ${file}`)
         return buffer
     }
+
+    private load(file: string): Promise<AudioBuffer> {
+        let pending = this.loads.get(file)
+        if (!pending) {
+            const ctx = this.audio
+            pending = (async () => {
+                const res = await fetch(`/sounds/${file}.mp3`)
+                if (!res.ok) throw new Error(`Missing sound: /sounds/${file}.mp3`)
+                const buffer = await ctx.decodeAudioData(await res.arrayBuffer())
+                this.buffers.set(file, buffer)
+                return buffer
+            })()
+            // A failed load can be retried later (e.g. after fetching sounds).
+            pending.catch(() => this.loads.delete(file))
+            this.loads.set(file, pending)
+        }
+        return pending
+    }
+
+    private background(work: Promise<unknown>) {
+        work.catch((err) => this.onError?.(err instanceof Error ? err.message : String(err)))
+    }
+
+    private notifyLoading() {
+        this.onLoadingChange?.(ELEMENT_KEYS.filter((k) => this.elements[k]?.status === 'loading'))
+    }
+
+    private ensureElement(key: ElementKey): Promise<void> {
+        const existing = this.elements[key]
+        if (existing) return existing.ready
+        const state: ElementState = {
+            status: 'loading',
+            ready: Promise.resolve(),
+            layers: [],
+            gustChains: [],
+            gust: 0,
+        }
+        this.elements[key] = state
+        state.ready = (async () => {
+            try {
+                await Promise.all(elementFiles(key).map((f) => this.load(f)))
+                this.buildElement(key, state)
+                state.status = 'ready'
+                this.applyAll(SMOOTH)
+            } catch (err) {
+                delete this.elements[key]
+                throw err
+            } finally {
+                this.notifyLoading()
+            }
+        })()
+        this.notifyLoading()
+        return state.ready
+    }
+
+    private ambienceFiles(context: ContextKey) {
+        return (CONTEXTS[context].ambience ?? []).map((a) => a.file)
+    }
+
+    private async ensureAmbience(context: ContextKey) {
+        await Promise.all(
+            this.ambienceFiles(context).map(async (file) => {
+                await this.load(file)
+                if (this.ambience.has(file)) return
+                const gain = this.audio.createGain()
+                gain.gain.value = 0
+                gain.connect(this.nodes.local)
+                this.loop(file, gain)
+                this.ambience.set(file, gain)
+            })
+        )
+        this.applyAll(CONTEXT_SMOOTH)
+    }
+
+    // -- setup ---------------------------------------------------------------
 
     private buildGraph(ctx: AudioContext) {
         const master = ctx.createGain()
@@ -238,58 +319,49 @@ export class SoundscapeEngine {
         local.connect(localRoomSend).connect(room)
         local.connect(localCaveSend).connect(cave)
 
-        const windFilter = ctx.createBiquadFilter()
-        windFilter.type = 'lowpass'
-        windFilter.frequency.value = 3000
-        const windGust = ctx.createGain()
-        windFilter.connect(windGust).connect(outdoor)
-
-        this.nodes = {
-            master,
-            outdoor,
-            outdoorFilter,
-            local,
-            roomSend,
-            caveSend,
-            localRoomSend,
-            localCaveSend,
-            windFilter,
-            windGust,
-        }
-
-        for (const [key, el] of Object.entries(ELEMENTS) as [ElementKey, LoopElement | EventElement][]) {
-            if (el.kind === 'events') {
-                this.thunderOnsets = this.onsetsFor(el.file)
-                continue
-            }
-            this.layers[key] = el.layers.map((layer) => {
-                const gain = ctx.createGain()
-                gain.gain.value = 0
-                const dest = layer.local ? local : key === 'wind' ? windFilter : outdoor
-                gain.connect(dest)
-                this.loop(layer.file, gain)
-                return { gain, curve: layer.curve, where: layer.where }
-            })
-        }
-
-        for (const ctxDef of Object.values(CONTEXTS)) {
-            for (const amb of ctxDef.ambience ?? []) {
-                if (this.ambience.some((a) => a.file === amb.file)) continue
-                const gain = ctx.createGain()
-                gain.gain.value = 0
-                gain.connect(local)
-                this.loop(amb.file, gain)
-                this.ambience.push({ gain, file: amb.file })
-            }
-        }
+        this.nodes = { master, outdoor, outdoorFilter, local, roomSend, caveSend, localRoomSend, localCaveSend }
     }
 
-    private loop(file: string, dest: AudioNode) {
+    private buildElement(key: ElementKey, state: ElementState) {
+        const el = elementDef(key)
+        if (el.kind === 'events') {
+            this.onsetsFor(el.file)
+            return
+        }
         const ctx = this.audio
-        const src = ctx.createBufferSource()
+        const entries = new Map<GainNode, AudioNode>()
+        // Gusty elements get a filter + gain chain in front of each bus they feed.
+        const entryFor = (bus: GainNode): AudioNode => {
+            if (!el.gustiness) return bus
+            let entry = entries.get(bus)
+            if (!entry) {
+                const filter = ctx.createBiquadFilter()
+                filter.type = 'lowpass'
+                filter.frequency.value = 20000
+                const gain = ctx.createGain()
+                filter.connect(gain).connect(bus)
+                state.gustChains.push({ filter, gain })
+                entries.set(bus, filter)
+                entry = filter
+            }
+            return entry
+        }
+        state.layers = el.layers.map((layer) => {
+            const gain = ctx.createGain()
+            gain.gain.value = 0
+            gain.connect(entryFor(layer.local ?? el.local ? this.nodes.local : this.nodes.outdoor))
+            this.loop(layer.file, gain, layer.rate)
+            const level = clamp(LOOP_LEVEL / this.loudnessFor(layer.file), 0.2, 10)
+            return { gain, curve: layer.curve, level, where: layer.where }
+        })
+    }
+
+    private loop(file: string, dest: AudioNode, rate = 1) {
+        const src = this.audio.createBufferSource()
         src.buffer = this.buffer(file)
         src.loop = true
-        // Random start point, so layers sharing a length don't phase together.
+        src.playbackRate.value = rate
+        // Random start point, so layers sharing a file don't phase together.
         src.start(0, Math.random() * src.buffer.duration)
         src.connect(dest)
         this.sources.push(src)
@@ -303,22 +375,23 @@ export class SoundscapeEngine {
     }
 
     private applyAll(smooth: number) {
-        const ctx = this.audio
+        const ctx = this.ctx
+        if (!ctx) return
         const now = ctx.currentTime
         const where = this.settings.context
         const c = CONTEXTS[where]
         const n = this.nodes
 
-        for (const key of Object.keys(this.layers) as ElementKey[]) {
+        for (const key of ELEMENT_KEYS) {
             const x = this.intensity(key)
-            for (const layer of this.layers[key]) {
-                const target = x <= 0 ? 0 : evalCurve(layer.curve, x) * (layer.where?.[where] ?? 1)
+            for (const layer of this.elements[key]?.layers ?? []) {
+                const target = x <= 0 ? 0 : evalCurve(layer.curve, x) * layer.level * (layer.where?.[where] ?? 1)
                 layer.gain.gain.setTargetAtTime(target, now, smooth)
             }
         }
-        for (const amb of this.ambience) {
-            const target = c.ambience?.find((a) => a.file === amb.file)?.gain ?? 0
-            amb.gain.gain.setTargetAtTime(target, now, CONTEXT_SMOOTH)
+        for (const [file, gain] of this.ambience) {
+            const target = c.ambience?.find((a) => a.file === file)?.gain ?? 0
+            gain.gain.setTargetAtTime(target, now, CONTEXT_SMOOTH)
         }
 
         n.outdoor.gain.setTargetAtTime(c.outdoorGain, now, smooth)
@@ -335,22 +408,30 @@ export class SoundscapeEngine {
         const now = ctx.currentTime
 
         // Slow random drift so a steady setting still breathes a little.
-        for (const key of Object.keys(this.drift) as ElementKey[]) {
+        for (const key of ELEMENT_KEYS) {
             this.drift[key] = clamp(this.drift[key] * 0.97 + (Math.random() - 0.5) * 0.012, -0.05, 0.05)
         }
 
-        // Gusts: a smoothed random walk driving the wind bus's volume and
-        // brightness. Depth grows with wind intensity; a breeze stays steady.
-        const wind = this.intensity('wind')
-        const gustiness = (ELEMENTS.wind as LoopElement).gustiness ?? 0
-        this.gust = clamp(this.gust * 0.94 + (Math.random() - 0.5) * 0.35, -1, 1)
-        const depth = gustiness * wind
-        this.nodes.windGust.gain.setTargetAtTime(clamp(1 + depth * 0.7 * this.gust, 0.25, 1.8), now, 0.5)
-        this.nodes.windFilter.frequency.setTargetAtTime(
-            clamp((900 + 6000 * wind) * (1 + depth * this.gust), 300, 14000),
-            now,
-            0.5
-        )
+        // Gusts and flicker: a smoothed random walk driving the element's
+        // volume (and for wind, brightness). Depth grows with intensity.
+        for (const key of ELEMENT_KEYS) {
+            const state = this.elements[key]
+            const el = elementDef(key)
+            if (!state?.gustChains.length || el.kind !== 'loops') continue
+            const x = this.intensity(key)
+            state.gust = clamp(state.gust * 0.94 + (Math.random() - 0.5) * 0.35, -1, 1)
+            const depth = (el.gustiness ?? 0) * x
+            for (const chain of state.gustChains) {
+                chain.gain.gain.setTargetAtTime(clamp(1 + depth * 0.7 * state.gust, 0.25, 1.8), now, 0.5)
+                if (el.gustFilter) {
+                    chain.filter.frequency.setTargetAtTime(
+                        clamp((900 + 6000 * x) * (1 + depth * state.gust), 300, 14000),
+                        now,
+                        0.5
+                    )
+                }
+            }
+        }
 
         this.applyAll(SMOOTH)
         this.scheduleThunder(now)
@@ -358,7 +439,7 @@ export class SoundscapeEngine {
 
     private scheduleThunder(now: number) {
         const t = this.settings.thunder
-        if (t <= 0) {
+        if (t <= 0 || this.elements.thunder?.status !== 'ready') {
             this.nextStrike = Infinity
             return
         }
@@ -370,16 +451,20 @@ export class SoundscapeEngine {
         this.nextStrike = now + Math.max(2, -Math.log(1 - Math.random()) * mean)
     }
 
-    // A manual effect. Returns how long it plays, in seconds.
-    trigger(effect: Effect): number {
+    // -- effects -------------------------------------------------------------
+
+    // A manual effect. Resolves with how long it plays, in seconds. The first
+    // use of an effect loads its recording, so it may start a moment late.
+    async trigger(effect: Effect): Promise<number> {
         if (effect.kind === 'thunder') {
+            await this.ensureElement('thunder')
             const closeness = clamp(effect.closeness + (Math.random() - 0.5) * 0.1, 0, 1)
             return this.strike(Math.max(effect.closeness, 0.3), closeness)
         }
 
+        const buffer = await this.load(effect.file)
         const ctx = this.audio
         const now = ctx.currentTime
-        const buffer = this.buffer(effect.file)
         const duration = Math.min(effect.duration, buffer.duration)
         const latest = Math.max(0, buffer.duration - duration)
         let offset = 0
@@ -409,7 +494,6 @@ export class SoundscapeEngine {
         return duration
     }
 
-    private loudnessCache = new Map<string, number>()
     private loudnessFor(file: string) {
         let value = this.loudnessCache.get(file)
         if (value === undefined) {
@@ -419,7 +503,6 @@ export class SoundscapeEngine {
         return value
     }
 
-    private onsetCache = new Map<string, number[]>()
     private onsetsFor(file: string) {
         let onsets = this.onsetCache.get(file)
         if (!onsets) {
@@ -431,14 +514,16 @@ export class SoundscapeEngine {
 
     private strike(t: number, closenessOverride?: number): number {
         const ctx = this.audio
-        const buffer = this.buffer((ELEMENTS.thunder as EventElement).file)
+        const file = elementFiles('thunder')[0]
+        const buffer = this.buffer(file)
         const now = ctx.currentTime
 
         // Closer (louder, brighter, sharper attack) the higher the slider.
         const closeness = closenessOverride ?? clamp(t * 0.85 + (Math.random() - 0.5) * 0.5, 0, 1)
         const peak = (0.2 + 0.8 * closeness) * Math.pow(t, 0.3)
         const duration = 5 + Math.random() * 5
-        const offsets = this.thunderOnsets.length ? this.thunderOnsets : [0]
+        const onsets = this.onsetsFor(file)
+        const offsets = onsets.length ? onsets : [0]
         const offset = Math.min(
             offsets[Math.floor(Math.random() * offsets.length)],
             Math.max(0, buffer.duration - duration)

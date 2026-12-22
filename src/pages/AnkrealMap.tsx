@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { MapContainer, Marker, Popup, ImageOverlay, TileLayer, useMapEvents } from 'react-leaflet'
 import L, { CRS, LatLngBounds } from 'leaflet'
 
-import ankreal from '../assets/ankreal.png'
+import ankreal from '../assets/ankreal.webp'
 
 import 'leaflet/dist/leaflet.css'
 import { MapMarker } from '../components/MapMarker'
@@ -44,12 +44,15 @@ export const AnkrealMap = () => {
     const markers: { position: [number, number]; text: string }[] = []
 
     return (
-        <MapContainer center={[500, 500]} zoom={1} crs={L.CRS.Simple} scrollWheelZoom={true}>
-            <ImageOverlay url={ankreal} bounds={bounds} />
-            <ClickHandler onClick={handleMapClick} />
-            {markers.map((marker, index) => (
-                <MapMarker key={index} position={marker.position} popupText={marker.text} />
-            ))}
-        </MapContainer>
+        <main>
+            <h1 className="ds-sr-only">Ankreal map</h1>
+            <MapContainer center={[500, 500]} zoom={1} crs={L.CRS.Simple} scrollWheelZoom={true}>
+                <ImageOverlay url={ankreal} bounds={bounds} />
+                <ClickHandler onClick={handleMapClick} />
+                {markers.map((marker, index) => (
+                    <MapMarker key={index} position={marker.position} popupText={marker.text} />
+                ))}
+            </MapContainer>
+        </main>
     )
 }

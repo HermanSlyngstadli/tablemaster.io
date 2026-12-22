@@ -1,7 +1,6 @@
 import React from 'react'
 import { GridContainer, GridItem } from '../components/Grid'
 import { PageContainer } from '../components/PageContainer'
-import { SideNavigation } from '../components/SideNavigation'
 import { DiceIcon } from '../components/icons/DiceIcon'
 import { NoteIcon } from '../components/icons/NoteIcon'
 import { MapIcon } from '../components/icons/MapIcon'
@@ -10,7 +9,6 @@ import { Card, Heading } from '@digdir/designsystemet-react'
 export const ProductPage = () => {
     return (
         <PageContainer>
-            <SideNavigation />
             <GridContainer>
                 <GridItem large={'span 4'} small={'span 12'}>
                     <Card>

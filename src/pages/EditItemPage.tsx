@@ -4,30 +4,27 @@ import styled from 'styled-components'
 import { getItem } from '../services/getItem'
 import { updateItem } from '../services/updateItem'
 import { createItem } from '../services/createItem'
-import { PageContainer } from '../components/PageContainer'
-import { Button } from '../components/Button'
-import { Heading2, Label, Paragraph } from '../components/Typography'
-import { GridContainer, GridItem } from '../components/Grid'
+import { Button, ButtonLink } from '../components/Button'
+import { Notice } from '../components/Notice'
+import { Panel } from '../components/Panel'
+import { PageHeader, StatusMessage, WorkArea } from '../components/WorkArea'
 import { Database } from '../database-generated.types'
-import { Textfield, Textarea, Field, Checkbox } from '@digdir/designsystemet-react'
+import { Textfield, Textarea, Field, Label } from '@digdir/designsystemet-react'
 
 const Form = styled.form`
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
+    gap: var(--tm-space-xl);
 `
 
 const ButtonGroup = styled.div`
     display: flex;
-    gap: 1rem;
-    margin-top: 1rem;
+    gap: var(--tm-space-sm);
+    flex-wrap: wrap;
 `
 
-const FormCard = styled.div`
-    background-color: var(--panel-bg-color);
-    border-radius: var(--panel-border-radius);
-    padding: 2rem;
-    box-shadow: var(--box-shadow-default);
+const FormPanel = styled(Panel)`
+    max-width: 720px;
 `
 
 type ShopItem = Database['public']['Tables']['shop_item']['Row']
@@ -129,7 +126,7 @@ export const EditItemPage = () => {
                     sold: formData.sold,
                 })
             }
-            navigate(`/admin/shop/${shopId}`)
+            navigate(`/shop/${shopId}/manage`)
         } catch (err) {
             setError(isNewItem ? 'Failed to create item' : 'Failed to update item')
             console.error(err)
@@ -149,134 +146,119 @@ export const EditItemPage = () => {
         }
     }
 
+    const back = { to: `/shop/${shopId}/manage`, label: 'Back to the shop' }
+
     if (loading) {
         return (
-            <PageContainer>
-                <Heading2>Loading item...</Heading2>
-            </PageContainer>
+            <WorkArea>
+                <StatusMessage role="status">Loading item…</StatusMessage>
+            </WorkArea>
         )
     }
 
     if (error && !item && !isNewItem) {
         return (
-            <PageContainer>
-                <Heading2 style={{ color: 'red' }}>Error</Heading2>
-                <Paragraph>{error}</Paragraph>
-                <Button onClick={() => navigate(`/admin/shop/${shopId}`)} style={{ marginTop: '1rem' }}>
-                    Back to Shop
-                </Button>
-            </PageContainer>
+            <WorkArea>
+                <PageHeader title="Edit item" back={back} />
+                <Notice tone="error">{error}</Notice>
+            </WorkArea>
         )
     }
 
     return (
-        <PageContainer>
-            <GridContainer>
-                <GridItem large="span 12">
-                    <Heading2 style={{ marginTop: '2rem', marginBottom: '1rem' }}>
-                        {isNewItem ? 'Create New Item' : 'Edit Item'}
-                    </Heading2>
-                    {item && !isNewItem && (
-                        <Paragraph style={{ marginBottom: '2rem', color: '#666' }}>ID: {item.id}</Paragraph>
-                    )}
-                </GridItem>
+        <WorkArea>
+            <PageHeader title={isNewItem ? 'New item' : 'Edit item'} back={back} />
+            <FormPanel>
+                <Form onSubmit={handleSubmit}>
+                    <Field>
+                        <Textfield
+                            label="Name"
+                            id="name"
+                            name="name"
+                            value={formData.name}
+                            onChange={(e) => handleChange(e as any)}
+                            placeholder="Item name"
+                            required
+                        />
+                    </Field>
 
-                <GridItem large="span 8" small="span 12">
-                    <FormCard>
-                        <Form onSubmit={handleSubmit}>
-                            <Field>
-                                <Textfield
-                                    label="Name"
-                                    id="name"
-                                    name="name"
-                                    value={formData.name}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="Item name"
-                                    required
-                                />
-                            </Field>
+                    <Field>
+                        <Textfield
+                            label="Item Type"
+                            id="item_type"
+                            name="item_type"
+                            value={formData.item_type}
+                            onChange={(e) => handleChange(e as any)}
+                            placeholder="e.g., Weapon, Armor, Potion"
+                            required
+                        />
+                    </Field>
 
-                            <Field>
-                                <Textfield
-                                    label="Item Type"
-                                    id="item_type"
-                                    name="item_type"
-                                    value={formData.item_type}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="e.g., Weapon, Armor, Potion"
-                                    required
-                                />
-                            </Field>
+                    <Field>
+                        <Textfield
+                            label="Short Description"
+                            id="short_description"
+                            name="short_description"
+                            value={formData.short_description}
+                            onChange={(e) => handleChange(e as any)}
+                            placeholder="Brief description"
+                        />
+                    </Field>
 
-                            <Field>
-                                <Textfield
-                                    label="Short Description"
-                                    id="short_description"
-                                    name="short_description"
-                                    value={formData.short_description}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="Brief description"
-                                />
-                            </Field>
+                    <Field>
+                        <Label htmlFor="long_description">Long Description</Label>
+                        <Textarea
+                            id="long_description"
+                            name="long_description"
+                            value={formData.long_description}
+                            onChange={(e) => handleChange(e as any)}
+                            placeholder="Detailed description"
+                            rows={6}
+                            required
+                        />
+                    </Field>
 
-                            <Field>
-                                <Label htmlFor="long_description">Long Description</Label>
-                                <Textarea
-                                    id="long_description"
-                                    name="long_description"
-                                    value={formData.long_description}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="Detailed description"
-                                    rows={6}
-                                    required
-                                />
-                            </Field>
+                    <Field>
+                        <Textfield
+                            label="Cost (gp)"
+                            id="cost"
+                            name="cost"
+                            type="number"
+                            value={formData.cost}
+                            onChange={(e) => handleChange(e as any)}
+                            placeholder="0"
+                            required
+                        />
+                    </Field>
 
-                            <Field>
-                                <Textfield
-                                    label="Cost (gp)"
-                                    id="cost"
-                                    name="cost"
-                                    type="number"
-                                    value={formData.cost}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="0"
-                                    required
-                                />
-                            </Field>
+                    <Field>
+                        <Textfield
+                            label="Image URL"
+                            id="image_url"
+                            name="image_url"
+                            type="url"
+                            value={formData.image_url}
+                            onChange={(e) => handleChange(e as any)}
+                            placeholder="https://example.com/image.jpg"
+                        />
+                    </Field>
 
-                            <Field>
-                                <Textfield
-                                    label="Image URL"
-                                    id="image_url"
-                                    name="image_url"
-                                    type="url"
-                                    value={formData.image_url}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="https://example.com/image.jpg"
-                                />
-                            </Field>
+                    {error && <Notice tone="error">{error}</Notice>}
 
-                            {error && <Paragraph style={{ color: 'red' }}>{error}</Paragraph>}
-
-                            <ButtonGroup>
-                                <Button disabled={saving} type="submit">
-                                    {saving
-                                        ? isNewItem
-                                            ? 'Creating...'
-                                            : 'Saving...'
-                                        : isNewItem
-                                        ? 'Create Item'
-                                        : 'Save Changes'}
-                                </Button>
-                                <Button onClick={() => navigate(`/admin/shop/${shopId}`)} variant="secondary">
-                                    Cancel
-                                </Button>
-                            </ButtonGroup>
-                        </Form>
-                    </FormCard>
-                </GridItem>
-            </GridContainer>
-        </PageContainer>
+                    <ButtonGroup>
+                        <Button disabled={saving} type="submit">
+                            {saving
+                                ? isNewItem
+                                    ? 'Creating…'
+                                    : 'Saving…'
+                                : isNewItem
+                                ? 'Create item'
+                                : 'Save changes'}
+                        </Button>
+                        <ButtonLink to={`/shop/${shopId}/manage`}>Cancel</ButtonLink>
+                    </ButtonGroup>
+                </Form>
+            </FormPanel>
+        </WorkArea>
     )
 }

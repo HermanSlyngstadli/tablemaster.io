@@ -1,10 +1,7 @@
 import React from 'react'
 import styled from 'styled-components'
-import { Card } from '@digdir/designsystemet-react'
-import { Heading3, Heading5, SmallText } from './Typography'
 
-type ComponentTypes = {
-    style?: React.CSSProperties
+type ItemShopCardProps = {
     heading: string
     tags: string
     itemCost: number
@@ -12,76 +9,86 @@ type ComponentTypes = {
     onClick?: () => void
 }
 
-const StyledCard = styled(Card)`
-    overflow: hidden;
-    cursor: pointer;
-    transition: all 0.3s;
+// A button, so the item can be opened from the keyboard as well.
+const Card = styled.button`
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
     padding: 0;
-    img {
-        width: 100%;
-    }
+    overflow: hidden;
+    box-sizing: border-box;
+    background: var(--tm-surface);
+    border: 1px solid var(--tm-hairline);
+    border-radius: var(--tm-radius-panel);
+    color: var(--tm-ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
     &:hover {
-        box-shadow: var(--box-shadow-default);
+        border-color: var(--tm-hairline-strong);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--tm-ink);
+        outline-offset: 2px;
     }
 `
-interface ImageProps {
-    src: string | null
-}
-const ImageContainer = styled.div<ImageProps>`
+
+const Picture = styled.div<{ $src: string | null }>`
     width: 100%;
-    height: 200px;
-    background-color: var(--ds-color-surface-tinted);
-    background-image: url(${(props) => (props.src ? props.src : '')});
+    height: 180px;
+    background-color: var(--tm-ground-deep);
+    background-image: ${(p) => (p.$src ? `url(${p.$src})` : 'none')};
     background-size: contain;
     background-repeat: no-repeat;
-    background-position-x: center;
-    background-position-y: center;
+    background-position: center;
+    border-bottom: 1px solid var(--tm-hairline);
 `
 
-const ItemCardContent = styled.div`
-    padding: 1rem;
+const Content = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: var(--tm-space-xs);
+    flex: 1;
+    padding: var(--tm-space-lg) 20px;
 `
 
-const TagSpacer = styled.span`
-    height: 0.25rem;
-    width: 0.25rem;
-    background-color: var(--ds-color-text-default);
-    border-radius: 50%;
-    margin: 0.25rem;
-    display: inline-block;
+const Name = styled.span`
+    font: var(--tm-type-title);
+    font-size: 19px;
 `
 
-export const ItemShopCard = ({ style, heading, tags, itemCost, imageURL, onClick }: ComponentTypes) => {
-    const tagText = tags.split(',')
+const Tags = styled.span`
+    font: var(--tm-type-label);
+    letter-spacing: var(--tm-type-label-tracking);
+    text-transform: uppercase;
+    color: var(--tm-ink-muted);
+`
+
+const Cost = styled.span`
+    margin-top: auto;
+    padding-top: var(--tm-space-sm);
+    font: var(--tm-type-ui);
+    font-weight: 700;
+    font-variant-numeric: var(--tm-numerals);
+`
+
+export const ItemShopCard = ({ heading, tags, itemCost, imageURL, onClick }: ItemShopCardProps) => {
+    const tagList = tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+
     return (
-        <StyledCard style={style} onClick={onClick}>
-            <ImageContainer src={imageURL} />
-            <ItemCardContent>
-                <Heading3 style={{ marginBottom: '0.5rem' }}>{heading}</Heading3>
-                {tagText.map((tag, index) => {
-                    if (index < tagText.length - 1) {
-                        return (
-                            <SmallText
-                                style={{ marginBottom: '0.5rem', marginTop: '0rem', display: 'inline-block' }}
-                                key={index + 2342}
-                            >
-                                {tag}
-                                <TagSpacer />
-                            </SmallText>
-                        )
-                    } else {
-                        return (
-                            <SmallText
-                                style={{ marginBottom: '0.5rem', marginTop: '0rem', display: 'inline-block' }}
-                                key={index + 2342}
-                            >
-                                {tag}
-                            </SmallText>
-                        )
-                    }
-                })}
-                <Heading5 style={{ margin: 0 }}>{itemCost} gp</Heading5>
-            </ItemCardContent>
-        </StyledCard>
+        <Card type="button" onClick={onClick}>
+            <Picture $src={imageURL} aria-hidden />
+            <Content>
+                <Name>{heading}</Name>
+                {tagList.length > 0 && <Tags>{tagList.join(' · ')}</Tags>}
+                <Cost>{itemCost} gp</Cost>
+            </Content>
+        </Card>
     )
 }
