@@ -1,0 +1,411 @@
+/*
+ * TableMaster design foundation (DESIGN.md).
+ *
+ * Loaded after the generated Designsystemet theme (design-tokens-build/tablemaster.css).
+ * It is unlayered on purpose: unlayered rules win over every @layer, so these values
+ * replace the generated ones without editing the generated file, which a token
+ * rebuild would overwrite.
+ *
+ * Three parts:
+ *   1. --tm-* tokens: the palette, corners, spacing, shadows and type from DESIGN.md.
+ *   2. Colour schemes: what ground, surface, text and accent mean in prep-light and
+ *      in dark (the night palette).
+ *   3. Designsystemet mapping, so its components (Button, Card, Link, ...) follow.
+ */
+
+/* ------------------------------------------------------------------ */
+/* 1. Tokens                                                           */
+/* ------------------------------------------------------------------ */
+
+:root {
+    /* Frame: always plum, in both schemes */
+    --tm-plum: #1c0413;
+    --tm-plum-raised: #2d1725;
+    --tm-plum-line: #43283a;
+    --tm-on-plum: #f6eff3;
+    --tm-on-plum-muted: #cbb9c4;
+
+    /* Corners */
+    --tm-radius-key: 4px;
+    --tm-radius-control: 6px;
+    --tm-radius-panel: 8px;
+    --tm-radius-sheet: 16px;
+    --tm-radius-chip: 20px;
+
+    /* Spacing rhythm */
+    --tm-space-xs: 4px;
+    --tm-space-sm: 8px;
+    --tm-space-md: 12px;
+    --tm-space-lg: 16px;
+    --tm-space-xl: 24px;
+    --tm-space-2xl: 32px;
+
+    /* Only floating things cast shadows */
+    --tm-shadow-popover: 0 12px 32px rgba(28, 4, 19, 0.16), 0 2px 6px rgba(28, 4, 19, 0.08);
+    --tm-shadow-slide-over: -12px 0 32px rgba(28, 4, 19, 0.14);
+    --tm-shadow-sheet: 0 -10px 30px rgba(28, 4, 19, 0.18);
+    --tm-scrim: rgba(20, 15, 21, 0.28);
+
+    /* Type: one family, real 400/500/700 */
+    --tm-font: 'Alegreya Sans', 'Segoe UI', system-ui, sans-serif;
+    --tm-numerals: lining-nums tabular-nums;
+
+    --tm-type-display: 700 34px / 1.15 var(--tm-font);
+    --tm-type-display-tracking: -0.01em;
+    --tm-type-run-display: 700 46px / 1.08 var(--tm-font);
+    --tm-type-run-display-tracking: -0.015em;
+    --tm-type-headline: 700 26px / 1.2 var(--tm-font);
+    --tm-type-title: 700 21px / 1.25 var(--tm-font);
+    --tm-type-body: 400 17px / 1.55 var(--tm-font);
+    --tm-type-ui: 500 16px / 1.4 var(--tm-font);
+    --tm-type-label: 500 13px / 1.3 var(--tm-font);
+    --tm-type-label-tracking: 0.07em;
+    --tm-type-key: 700 16px / 1.5 var(--tm-font);
+    --tm-type-key-tracking: 0.02em;
+
+    /* Layout */
+    --tm-header-height: 56px;
+    --tm-rail-width: 76px;
+    --tm-content-max: 1240px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Colour schemes                                                   */
+/* ------------------------------------------------------------------ */
+
+/* Prep, light */
+:root,
+[data-color-scheme='light'] {
+    --tm-ground: #edeff1; /* Stone */
+    --tm-ground-deep: #e2e6e9; /* Deep Stone */
+    --tm-surface: #ffffff;
+    --tm-surface-hover: #f6f7f8; /* row hover */
+    --tm-surface-active: #e2e6e9;
+    --tm-hairline: #d3d8dc;
+    --tm-hairline-strong: #9aa2a8;
+    --tm-ink: #211a1f;
+    --tm-ink-muted: #5a5860;
+
+    /* Primary action: plum */
+    --tm-action: var(--tm-plum);
+    --tm-action-hover: var(--tm-plum-raised);
+    --tm-action-active: var(--tm-plum-line);
+    --tm-on-action: #ffffff;
+
+    /* Keys and links: Dungeon Map Blue */
+    --tm-key: #1b5a96;
+    --tm-key-hover: #164b7d;
+    --tm-key-active: #123d66;
+    --tm-key-wash: #e4eef8;
+    --tm-key-wash-hover: #d4e4f4;
+    --tm-key-line: #b9d0e8;
+    --tm-key-line-hover: #8fb3d9;
+    --tm-selected-wash: #eef4fb;
+
+    --tm-warning-ink: #7a4f00;
+    --tm-warning-wash: #fbefd3;
+    --tm-playing: #2e7d4a;
+
+    color-scheme: light;
+}
+
+/* Dark uses the night palette (run mode's colours), for prep too */
+[data-color-scheme='dark'] {
+    --tm-ground: #140f15; /* Night */
+    --tm-ground-deep: #1f1922;
+    --tm-surface: #1f1922; /* Night Surface */
+    --tm-surface-hover: #2a2330; /* Night Raised */
+    --tm-surface-active: #3a3240;
+    --tm-hairline: #3a3240; /* Night Line */
+    --tm-hairline-strong: #6e6370;
+    --tm-ink: #f3eef2;
+    --tm-ink-muted: #b6abb3;
+
+    /* Plum disappears on night, so primary actions take the Run button's look */
+    --tm-action: var(--tm-on-plum);
+    --tm-action-hover: #e6dbe2;
+    --tm-action-active: #d6c8d1;
+    --tm-on-action: var(--tm-plum);
+
+    --tm-key: #9cc7f2; /* Night Key */
+    --tm-key-hover: #b5d5f5;
+    --tm-key-active: #cde3f8;
+    --tm-key-wash: #1d2b3b;
+    --tm-key-wash-hover: #24364a;
+    --tm-key-line: #2f4a66;
+    --tm-key-line-hover: #4a6f94;
+    --tm-selected-wash: #1a2230;
+
+    --tm-warning-ink: #f0c674;
+    --tm-warning-wash: #33260c;
+    --tm-playing: #8fd3a4;
+
+    color-scheme: dark;
+}
+
+/* "auto" follows the system; this copy must match the dark block above */
+@media (prefers-color-scheme: dark) {
+    [data-color-scheme='auto'] {
+        --tm-ground: #140f15;
+        --tm-ground-deep: #1f1922;
+        --tm-surface: #1f1922;
+        --tm-surface-hover: #2a2330;
+        --tm-surface-active: #3a3240;
+        --tm-hairline: #3a3240;
+        --tm-hairline-strong: #6e6370;
+        --tm-ink: #f3eef2;
+        --tm-ink-muted: #b6abb3;
+
+        --tm-action: var(--tm-on-plum);
+        --tm-action-hover: #e6dbe2;
+        --tm-action-active: #d6c8d1;
+        --tm-on-action: var(--tm-plum);
+
+        --tm-key: #9cc7f2;
+        --tm-key-hover: #b5d5f5;
+        --tm-key-active: #cde3f8;
+        --tm-key-wash: #1d2b3b;
+        --tm-key-wash-hover: #24364a;
+        --tm-key-line: #2f4a66;
+        --tm-key-line-hover: #4a6f94;
+        --tm-selected-wash: #1a2230;
+
+        --tm-warning-ink: #f0c674;
+        --tm-warning-wash: #33260c;
+        --tm-playing: #8fd3a4;
+
+        color-scheme: dark;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Designsystemet mapping                                           */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Declared on every element that sets a scheme, so the var() references
+ * resolve against that element's --tm-* values.
+ */
+:root,
+[data-color-scheme] {
+    /* Primary and neutral share the neutral scale; only the base (buttons) differs */
+    --ds-color-primary-background-default: var(--tm-ground);
+    --ds-color-primary-background-tinted: var(--tm-ground-deep);
+    --ds-color-primary-surface-default: var(--tm-surface);
+    --ds-color-primary-surface-tinted: var(--tm-surface-hover);
+    --ds-color-primary-surface-hover: var(--tm-ground-deep);
+    --ds-color-primary-surface-active: var(--tm-surface-active);
+    --ds-color-primary-border-subtle: var(--tm-hairline);
+    --ds-color-primary-border-default: var(--tm-hairline-strong);
+    --ds-color-primary-border-strong: var(--tm-ink-muted);
+    --ds-color-primary-text-subtle: var(--tm-ink-muted);
+    --ds-color-primary-text-default: var(--tm-ink);
+    --ds-color-primary-base-default: var(--tm-action);
+    --ds-color-primary-base-hover: var(--tm-action-hover);
+    --ds-color-primary-base-active: var(--tm-action-active);
+    --ds-color-primary-base-contrast-default: var(--tm-on-action);
+    --ds-color-primary-base-contrast-subtle: var(--tm-on-plum-muted);
+
+    --ds-color-neutral-background-default: var(--tm-ground);
+    --ds-color-neutral-background-tinted: var(--tm-ground-deep);
+    --ds-color-neutral-surface-default: var(--tm-surface);
+    --ds-color-neutral-surface-tinted: var(--tm-surface-hover);
+    --ds-color-neutral-surface-hover: var(--tm-ground-deep);
+    --ds-color-neutral-surface-active: var(--tm-surface-active);
+    --ds-color-neutral-border-subtle: var(--tm-hairline);
+    --ds-color-neutral-border-default: var(--tm-hairline-strong);
+    --ds-color-neutral-border-strong: var(--tm-ink-muted);
+    --ds-color-neutral-text-subtle: var(--tm-ink-muted);
+    --ds-color-neutral-text-default: var(--tm-ink);
+
+    /* "info" is the key colour: use it only for keys and links */
+    --ds-color-info-background-tinted: var(--tm-selected-wash);
+    --ds-color-info-surface-tinted: var(--tm-key-wash);
+    --ds-color-info-surface-hover: var(--tm-key-wash-hover);
+    --ds-color-info-border-subtle: var(--tm-key-line);
+    --ds-color-info-border-default: var(--tm-key-line-hover);
+    --ds-color-info-border-strong: var(--tm-key);
+    --ds-color-info-text-subtle: var(--tm-key);
+    --ds-color-info-base-default: var(--tm-key);
+    --ds-color-info-base-hover: var(--tm-key-hover);
+    --ds-color-info-base-active: var(--tm-key-active);
+
+    /* Older pages ask for an "accent" colour the theme never defined (sliders,
+       progress bars, active text). It is the action colour, never key blue. */
+    --ds-color-accent-base-default: var(--tm-action);
+    --ds-color-accent-text-default: var(--tm-ink);
+    --ds-color-accent-border-default: var(--tm-ink-muted);
+
+    --ds-color-warning-surface-tinted: var(--tm-warning-wash);
+    --ds-color-warning-text-subtle: var(--tm-warning-ink);
+
+    --ds-color-focus-outer: var(--tm-ink);
+    --ds-color-focus-inner: var(--tm-surface);
+    --ds-link-color-visited: var(--tm-key);
+}
+
+:root {
+    /* Corners: 4 keys, 6 controls, 8 panels, 16 sheets */
+    --ds-border-radius-sm: var(--tm-radius-key);
+    --ds-border-radius-md: var(--tm-radius-control);
+    --ds-border-radius-default: var(--tm-radius-control);
+    --ds-border-radius-lg: var(--tm-radius-panel);
+    --ds-border-radius-xl: var(--tm-radius-sheet);
+
+    /* Larger shadows are for popovers and menus */
+    --ds-shadow-md: var(--tm-shadow-popover);
+    --ds-shadow-lg: var(--tm-shadow-popover);
+    --ds-shadow-xl: var(--tm-shadow-popover);
+
+    --ds-font-family: var(--tm-font);
+}
+
+/*
+ * Heading and body sizes. The factor keeps Designsystemet's data-size scaling;
+ * at the default size it is 1, so the values below are the DESIGN.md pixels.
+ * [data-size] is listed because Designsystemet recomputes these on every element
+ * that carries it.
+ */
+:root,
+[data-size] {
+    --ds-heading-xs-font-size: calc(1.3125rem * var(--_ds-font-size-factor)); /* title 21 */
+    --ds-heading-sm-font-size: calc(1.625rem * var(--_ds-font-size-factor)); /* headline 26 */
+    --ds-heading-md-font-size: calc(2.125rem * var(--_ds-font-size-factor)); /* display 34 */
+    --ds-heading-lg-font-size: calc(2.875rem * var(--_ds-font-size-factor)); /* run display 46 */
+    --ds-body-md-font-size: calc(1.0625rem * var(--_ds-font-size-factor)); /* body 17 */
+}
+
+:root,
+[data-typography] {
+    --ds-heading-2xl-font-weight: 700;
+    --ds-heading-xl-font-weight: 700;
+    --ds-heading-lg-font-weight: 700;
+    --ds-heading-lg-line-height: 1.08;
+    --ds-heading-lg-letter-spacing: -0.015em;
+    --ds-heading-md-font-weight: 700;
+    --ds-heading-md-line-height: 1.15;
+    --ds-heading-md-letter-spacing: -0.01em;
+    --ds-heading-sm-font-weight: 700;
+    --ds-heading-sm-line-height: 1.2;
+    --ds-heading-xs-font-weight: 700;
+    --ds-heading-xs-line-height: 1.25;
+    --ds-heading-2xs-font-weight: 700;
+    --ds-body-md-line-height: 1.55;
+    --ds-body-long-md-line-height: 1.55;
+}
+
+/* Links are blue (The Blue Means Key Rule: blue is for keys and links only) */
+.ds-link {
+    --dsc-link-color: var(--tm-key);
+    --dsc-link-color--hover: var(--tm-key-hover);
+    --dsc-link-color--visited: var(--tm-key);
+}
+
+.ds-link:focus-visible {
+    outline: 2px solid var(--tm-key);
+    outline-offset: 2px;
+}
+
+/*
+ * Lists and tables: rows divided by Hairlines, hover #f6f7f8, the selected row
+ * (aria-selected="true") in Selected Wash with a 2px blue inset.
+ */
+.ds-table {
+    --dsc-table-border-color: var(--tm-hairline);
+    --dsc-table-divider-border-color: var(--tm-hairline);
+    --dsc-table-divider-border-width: 1px;
+    --dsc-table-background--hover: var(--tm-surface-hover);
+    --dsc-table-padding: var(--tm-space-md) var(--tm-space-md);
+    font: var(--tm-type-ui);
+    font-weight: 400;
+}
+
+.ds-table > thead > tr > th {
+    font: var(--tm-type-label);
+    letter-spacing: var(--tm-type-label-tracking);
+    text-transform: uppercase;
+    color: var(--tm-ink-muted);
+}
+
+.ds-table > tbody > tr[aria-selected='true'] > :is(td, th) {
+    background: var(--tm-selected-wash);
+}
+
+.ds-table > tbody > tr[aria-selected='true'] > :is(td, th):first-child {
+    box-shadow: inset 2px 0 0 var(--tm-key);
+}
+
+/* ------------------------------------------------------------------ */
+/* Base and utilities                                                  */
+/* ------------------------------------------------------------------ */
+
+body {
+    background: var(--tm-ground);
+    color: var(--tm-ink);
+    font-family: var(--tm-font);
+}
+
+/* The Upright Numbers Rule: keys, counts, dates and times use lining, tabular figures */
+.tm-numerals,
+table,
+time,
+kbd {
+    font-variant-numeric: var(--tm-numerals);
+}
+
+/* Small uppercase section label, such as NEXT SESSION */
+.tm-label {
+    font: var(--tm-type-label);
+    letter-spacing: var(--tm-type-label-tracking);
+    text-transform: uppercase;
+    color: var(--tm-ink-muted);
+}
+
+.tm-display {
+    font: var(--tm-type-display);
+    letter-spacing: var(--tm-type-display-tracking);
+}
+
+.tm-headline {
+    font: var(--tm-type-headline);
+}
+
+.tm-title {
+    font: var(--tm-type-title);
+}
+
+.tm-body {
+    font: var(--tm-type-body);
+    max-width: 68ch;
+}
+
+.tm-ui {
+    font: var(--tm-type-ui);
+}
+
+/*
+ * Tool layout: settings beside results, stacked when the work area is narrow
+ * (phone, tablet, or a small desktop with the library docked). Here and not in
+ * styled-components, whose CSS parser drops @container rules.
+ */
+.tm-tool {
+    container-type: inline-size;
+}
+
+.tm-tool-columns {
+    display: grid;
+    grid-template-columns: var(--tm-tool-side, 300px) minmax(0, 1fr);
+    gap: var(--tm-space-xl);
+    align-items: start;
+}
+
+@container (max-width: 720px) {
+    .tm-tool-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* The same, with the narrow column on the right (soundscape: effects beside the mix). */
+.tm-tool-columns--aside {
+    grid-template-columns: minmax(0, 1fr) var(--tm-tool-side, 320px);
+}

@@ -1,33 +1,63 @@
 @font-face {
     font-family: 'Alegreya Sans';
-    src: local('Alegreya Sans'), url(./fonts/static/AlegreyaSans/AlegreyaSans-Regular.ttf) format('truetype');
-    font-feature-settings: 'cv05' 1; /* Enable lowercase l with tail */
+    src: url(./fonts/woff2/AlegreyaSans-Regular.woff2) format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
 }
 
-:root {
-    --panel-border-radius: 1rem;
-    /* Map custom properties to Designsystemet tokens */
-    --panel-bg-color: var(--ds-color-surface-default);
-    --page-bg-color: var(--ds-color-background-tinted);
-    --light-color: var(--ds-color-background-tinted);
-    --dark-color: var(--ds-color-base-default);
-    --font-color: var(--ds-color-text-default);
-    --box-shadow-default: 0 0 1rem rgba(189, 195, 199, 0.2);
+@font-face {
+    font-family: 'Alegreya Sans';
+    src: url(./fonts/woff2/AlegreyaSans-Italic.woff2) format('woff2');
+    font-weight: 400;
+    font-style: italic;
+    font-display: swap;
 }
 
-/* Dark mode box shadow - tokens handle colors automatically */
-[data-color-scheme="dark"] {
-    --box-shadow-default: 0 0 1rem rgba(0, 0, 0, 0.4);
+@font-face {
+    font-family: 'Alegreya Sans';
+    src: url(./fonts/woff2/AlegreyaSans-Medium.woff2) format('woff2');
+    font-weight: 500;
+    font-style: normal;
+    font-display: swap;
 }
 
-@media (prefers-color-scheme: dark) {
-    [data-color-scheme="auto"] {
-        --box-shadow-default: 0 0 1rem rgba(0, 0, 0, 0.4);
-    }
+@font-face {
+    font-family: 'Alegreya Sans';
+    src: url(./fonts/woff2/AlegreyaSans-Bold.woff2) format('woff2');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
 }
 
+/* Lowercase l with a tail, as before */
 * {
-    font-family: 'Alegreya Sans', Arial, sans-serif;
+    font-feature-settings: 'cv05' 1;
+}
+
+/* Older names used across the app, now pointing at the DESIGN.md tokens (src/styles/design.css). */
+:root {
+    --panel-border-radius: var(--tm-radius-panel);
+    --panel-bg-color: var(--tm-surface);
+    --page-bg-color: var(--tm-ground);
+    --light-color: var(--tm-ground);
+    --dark-color: var(--ds-color-base-default);
+    --font-color: var(--tm-ink);
+    /* Flat by default: panels get no shadow. Floating elements use --tm-shadow-popover. */
+    --box-shadow-default: none;
+}
+
+/* The family comes from the design token, so Designsystemet and the app agree. */
+body {
+    font-family: var(--ds-font-family), Arial, sans-serif;
+}
+
+/* Form controls don't inherit the page font on their own. */
+button,
+input,
+select,
+textarea {
+    font-family: inherit;
 }
 
 :root,

@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { MapContainer, Marker, Popup, ImageOverlay, TileLayer, useMapEvents, Polyline } from 'react-leaflet'
 import L, { CRS, LatLngBounds } from 'leaflet'
 
-import makonos from '../assets/makonos.png'
+import makonos from '../assets/makonos.webp'
 
 import 'leaflet/dist/leaflet.css'
 import { MapMarker } from '../components/MapMarker'
@@ -207,16 +207,19 @@ export const MakonosMap = () => {
     ]
 
     return (
-        <MapContainer center={[500, 500]} zoom={1} crs={L.CRS.Simple} scrollWheelZoom={true}>
-            <ImageOverlay url={makonos} bounds={bounds} />
-            <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={route} />
-            <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={routeTwo} />
-            <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={routeThree} />
-            <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={routeFour} />
-            <ClickHandler onClick={handleMapClick} />
-            {markers.map((marker, index) => (
-                <MapMarker key={index} position={marker.position} popupText={marker.text} />
-            ))}
-        </MapContainer>
+        <main>
+            <h1 className="ds-sr-only">Makonos map</h1>
+            <MapContainer center={[500, 500]} zoom={1} crs={L.CRS.Simple} scrollWheelZoom={true}>
+                <ImageOverlay url={makonos} bounds={bounds} />
+                <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={route} />
+                <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={routeTwo} />
+                <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={routeThree} />
+                <Polyline pathOptions={{ color: 'grey', dashArray: [1, 8] }} positions={routeFour} />
+                <ClickHandler onClick={handleMapClick} />
+                {markers.map((marker, index) => (
+                    <MapMarker key={index} position={marker.position} popupText={marker.text} />
+                ))}
+            </MapContainer>
+        </main>
     )
 }

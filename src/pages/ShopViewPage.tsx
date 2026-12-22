@@ -1,104 +1,99 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import styled from 'styled-components'
+import { Table } from '@digdir/designsystemet-react'
+import { Pencil, Plus } from 'lucide-react'
 import { getShop } from '../services/getShop'
 import { getItemsByShop } from '../services/getItemsByShop'
-import { PageContainer } from '../components/PageContainer'
-import { Button } from '../components/Button'
-import { Heading2, Heading3, Heading4, Paragraph, SmallText } from '../components/Typography'
-import { GridContainer, GridItem } from '../components/Grid'
 import { Database } from '../database-generated.types'
-import { Card, Table } from '@digdir/designsystemet-react'
-import { IconButton } from '../components/IconButton'
-import { EditIcon } from '../components/icons/EditIcon'
-
-const InfoCard = styled(Card)`
-    padding: 1.5rem;
-    margin-bottom: 1.5rem;
-`
-
-const InfoRow = styled.div`
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin-bottom: 1rem;
-
-    &:last-child {
-        margin-bottom: 0;
-    }
-`
-
-const InfoLabel = styled(SmallText)`
-    font-weight: 700;
-    color: #666;
-    text-transform: uppercase;
-    font-size: 0.75rem;
-    letter-spacing: 0.05em;
-`
-
-const InfoValue = styled(Paragraph)`
-    margin: 0;
-`
-
-const HeaderSection = styled.div`
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 2rem;
-`
-
-const ItemImage = styled.img`
-    width: 60px;
-    height: 60px;
-    object-fit: cover;
-    border-radius: 4px;
-`
-
-const SoldBadge = styled.span`
-    display: inline-block;
-    padding: 0.25rem 0.5rem;
-    background-color: #e39d2a;
-    color: white;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    font-weight: 700;
-    margin-left: 0.5rem;
-`
+import { ButtonLink } from '../components/Button'
+import { Notice } from '../components/Notice'
+import { Panel, PanelHeader } from '../components/Panel'
+import { KeyBadge } from '../components/keys/KeyBadge'
+import { keyCode } from '../components/keys/keys'
+import { useAuth } from '../contexts/AuthContext'
+import { useLibrary } from '../contexts/LibraryContext'
+import { canManageShop, isExampleShop } from '../services/shops'
+import { PageHeader, StatusMessage, WorkArea } from '../components/WorkArea'
 
 type Shop = Database['public']['Tables']['shop']['Row']
 type ShopItem = Database['public']['Tables']['shop_item']['Row']
 
+const Facts = styled.dl`
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--tm-space-lg) var(--tm-space-xl);
+    margin: 0;
+
+    div {
+        display: flex;
+        flex-direction: column;
+        gap: var(--tm-space-xs);
+    }
+
+    dd {
+        margin: 0;
+        font: var(--tm-type-body);
+    }
+`
+
+const Thumb = styled.div`
+    width: 48px;
+    height: 48px;
+    border-radius: var(--tm-radius-key);
+    background: var(--tm-ground-deep);
+    overflow: hidden;
+
+    img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+`
+
+const Status = styled.span<{ $sold: boolean }>`
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: var(--tm-radius-key);
+    font: var(--tm-type-label);
+    letter-spacing: var(--tm-type-label-tracking);
+    text-transform: uppercase;
+    background: ${(p) => (p.$sold ? 'var(--tm-ground-deep)' : 'transparent')};
+    color: ${(p) => (p.$sold ? 'var(--tm-ink)' : 'var(--tm-ink-muted)')};
+`
+
+const KeyLine = styled.span`
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tm-space-sm);
+`
+
+const Cost = styled.span`
+    font-variant-numeric: var(--tm-numerals);
+    white-space: nowrap;
+`
+
 export const ShopViewPage = () => {
     const { shopId } = useParams<{ shopId: string }>()
-    const navigate = useNavigate()
     const [shop, setShop] = useState<Shop | null>(null)
     const [items, setItems] = useState<ShopItem[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { isAdmin } = useAuth()
+    const library = useLibrary()
 
     useEffect(() => {
         const fetchData = async () => {
-            if (!shopId) {
-                setError('No shop ID provided')
-                setLoading(false)
-                return
-            }
-
             try {
                 const shops = await getShop(shopId)
                 if (shops.length === 0) {
-                    setError('Shop not found')
-                    setLoading(false)
+                    setError("This shop doesn't exist, or it has been removed.")
                     return
                 }
-
-                const shopData = shops[0]
-                setShop(shopData)
-
-                const itemsData = await getItemsByShop(shopId)
-                setItems(itemsData)
+                setShop(shops[0])
+                setItems(await getItemsByShop(shopId))
             } catch (err) {
-                setError('Failed to fetch shop data')
+                setError("Couldn't load this shop. Check your connection and reload the page.")
                 console.error(err)
             } finally {
                 setLoading(false)
@@ -108,182 +103,148 @@ export const ShopViewPage = () => {
         fetchData()
     }, [shopId])
 
+    const back =
+        shop && isExampleShop(shop) && isAdmin
+            ? { to: '/admin', label: 'Example shops' }
+            : { to: '/shop', label: 'All shops' }
+
     if (loading) {
         return (
-            <PageContainer>
-                <Heading2>Loading shop...</Heading2>
-            </PageContainer>
+            <WorkArea>
+                <StatusMessage role="status">Loading shop…</StatusMessage>
+            </WorkArea>
         )
     }
 
     if (error || !shop) {
         return (
-            <PageContainer>
-                <Heading2 style={{ color: 'red' }}>Error</Heading2>
-                <Paragraph>{error || 'Shop not found'}</Paragraph>
-                <Button onClick={() => navigate('/admin')} style={{ marginTop: '1rem' }}>
-                    Back to Admin
-                </Button>
-            </PageContainer>
+            <WorkArea>
+                <PageHeader title="Shop" back={back} />
+                <Notice tone="error">{error}</Notice>
+            </WorkArea>
         )
     }
 
+    if (!canManageShop(shop, isAdmin)) {
+        return (
+            <WorkArea>
+                <PageHeader title={shop.name || 'Shop'} back={back} />
+                <Notice tone="error">
+                    This is an example shop, and only admins can change it. Make your own with New shop on the Shops
+                    page.
+                </Notice>
+            </WorkArea>
+        )
+    }
+
+    const entry = shop.library_entry_id ? library.entries.find((e) => e.id === shop.library_entry_id) : undefined
+
+    const facts: [string, string | null][] = [
+        ['Location', shop.location],
+        ['Type', shop.shop_type],
+        ['Opening hours', shop.opening_hours],
+        ['Description', shop.description],
+    ]
+
     return (
-        <PageContainer>
-            <GridContainer>
-                <GridItem large="span 12">
-                    <HeaderSection style={{ marginTop: '2rem' }}>
-                        <div>
-                            <Heading2 style={{ marginBottom: '0.5rem' }}>{shop.name || 'Unnamed Shop'}</Heading2>
-                            <SmallText style={{ color: '#666' }}>ID: {shop.id}</SmallText>
-                        </div>
-                        <div style={{ display: 'flex', gap: '1rem' }}>
-                            <Button onClick={() => navigate('/admin')} variant="secondary">
-                                Back
-                            </Button>
-                            <Button onClick={() => navigate(`/admin/shop/${shopId}/edit`)}>Edit Shop</Button>
-                        </div>
-                    </HeaderSection>
-                </GridItem>
+        <WorkArea>
+            <PageHeader
+                title={shop.name || 'Unnamed shop'}
+                back={back}
+                eyebrow={
+                    entry ? (
+                        <KeyLine className="tm-label tm-numerals">
+                            <span aria-hidden>
+                                <KeyBadge category="S" />
+                            </span>
+                            Shop {entry.number} · {keyCode({ category: 'S', number: entry.number })}
+                        </KeyLine>
+                    ) : (
+                        isExampleShop(shop) && <span className="tm-label">Example shop</span>
+                    )
+                }
+                actions={
+                    <>
+                        <ButtonLink to={`/shop/${shop.id}`}>View as players see it</ButtonLink>
+                        <ButtonLink to={`/shop/${shop.id}/edit`} variant="primary">
+                            <Pencil size={16} aria-hidden />
+                            Edit shop
+                        </ButtonLink>
+                    </>
+                }
+            />
 
-                <GridItem large="span 6" small="span 12">
-                    <InfoCard>
-                        <Heading3 style={{ marginBottom: '1.5rem' }}>Shop Information</Heading3>
+            <Panel aria-labelledby="details-heading">
+                <PanelHeader title="Details" id="details-heading" />
+                <Facts>
+                    {facts
+                        .filter(([, value]) => value)
+                        .map(([label, value]) => (
+                            <div key={label}>
+                                <dt className="tm-label">{label}</dt>
+                                <dd>{value}</dd>
+                            </div>
+                        ))}
+                </Facts>
+            </Panel>
 
-                        {shop.location && (
-                            <InfoRow>
-                                <InfoLabel>Location</InfoLabel>
-                                <InfoValue>{shop.location}</InfoValue>
-                            </InfoRow>
-                        )}
+            <Panel aria-labelledby="items-heading">
+                <PanelHeader
+                    id="items-heading"
+                    title={
+                        <>
+                            Items <span className="tm-numerals">({items.length})</span>
+                        </>
+                    }
+                >
+                    <ButtonLink to={`/shop/${shop.id}/items/new`}>
+                        <Plus size={18} aria-hidden />
+                        New item
+                    </ButtonLink>
+                </PanelHeader>
 
-                        {shop.shop_type && (
-                            <InfoRow>
-                                <InfoLabel>Shop Type</InfoLabel>
-                                <InfoValue>{shop.shop_type}</InfoValue>
-                            </InfoRow>
-                        )}
-
-                        {shop.opening_hours && (
-                            <InfoRow>
-                                <InfoLabel>Opening Hours</InfoLabel>
-                                <InfoValue>{shop.opening_hours}</InfoValue>
-                            </InfoRow>
-                        )}
-
-                        {shop.description && (
-                            <InfoRow>
-                                <InfoLabel>Description</InfoLabel>
-                                <InfoValue>{shop.description}</InfoValue>
-                            </InfoRow>
-                        )}
-                    </InfoCard>
-                </GridItem>
-
-                <GridItem large="span 6" small="span 12">
-                    <InfoCard>
-                        <Heading3 style={{ marginBottom: '1.5rem' }}>Items in Shop</Heading3>
-                        {items.length === 0 ? (
-                            <Paragraph>No items in this shop.</Paragraph>
-                        ) : (
-                            <Paragraph style={{ marginBottom: '1rem' }}>
-                                Total: {items.length} item{items.length !== 1 ? 's' : ''}
-                            </Paragraph>
-                        )}
-                    </InfoCard>
-                </GridItem>
-
-                <GridItem large="span 12">
-                    <Card style={{ padding: '1.5rem' }}>
-                        <div
-                            style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                marginBottom: '1.5rem',
-                            }}
-                        >
-                            <Heading3 style={{ margin: 0 }}>Items List</Heading3>
-                            <Button onClick={() => navigate(`/admin/shop/${shopId}/item/new`)}>+ New Item</Button>
-                        </div>
-                        {items.length > 0 ? (
-                            <Table hover border>
-                                <Table.Head>
-                                    <Table.Row>
-                                        <Table.HeaderCell>Image</Table.HeaderCell>
-                                        <Table.HeaderCell>Name</Table.HeaderCell>
-                                        <Table.HeaderCell>Type</Table.HeaderCell>
-                                        <Table.HeaderCell>Short Description</Table.HeaderCell>
-                                        <Table.HeaderCell>Cost</Table.HeaderCell>
-                                        <Table.HeaderCell>Status</Table.HeaderCell>
-                                        <Table.HeaderCell>Actions</Table.HeaderCell>
-                                    </Table.Row>
-                                </Table.Head>
-                                <Table.Body>
-                                    {items.map((item) => (
-                                        <Table.Row key={item.id}>
-                                            <Table.Cell>
-                                                {item.image_url ? (
-                                                    <ItemImage src={item.image_url} alt={item.name} />
-                                                ) : (
-                                                    <div
-                                                        style={{
-                                                            width: '60px',
-                                                            height: '60px',
-                                                            backgroundColor: '#f0f0f0',
-                                                            borderRadius: '4px',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            color: '#999',
-                                                            fontSize: '0.75rem',
-                                                        }}
-                                                    >
-                                                        No Image
-                                                    </div>
-                                                )}
-                                            </Table.Cell>
-                                            <Table.Cell>
-                                                <Heading4 style={{ margin: 0, fontSize: '1rem' }}>{item.name}</Heading4>
-                                            </Table.Cell>
-                                            <Table.Cell>
-                                                <SmallText style={{ margin: 0 }}>{item.item_type}</SmallText>
-                                            </Table.Cell>
-                                            <Table.Cell>
-                                                <SmallText style={{ margin: 0 }}>{item.short_description}</SmallText>
-                                            </Table.Cell>
-                                            <Table.Cell>
-                                                <SmallText style={{ margin: 0, fontWeight: 700 }}>
-                                                    {item.cost} gp
-                                                </SmallText>
-                                            </Table.Cell>
-                                            <Table.Cell>
-                                                {item.sold && <SoldBadge>SOLD</SoldBadge>}
-                                                {!item.sold && (
-                                                    <SmallText style={{ margin: 0, color: '#269d36' }}>
-                                                        Available
-                                                    </SmallText>
-                                                )}
-                                            </Table.Cell>
-                                            <Table.Cell>
-                                                <IconButton
-                                                    onClick={() => {
-                                                        navigate(`/admin/shop/${shopId}/item/${item.id}/edit`)
-                                                    }}
-                                                >
-                                                    <EditIcon size={20} color="#1c0413" />
-                                                </IconButton>
-                                            </Table.Cell>
-                                        </Table.Row>
-                                    ))}
-                                </Table.Body>
-                            </Table>
-                        ) : (
-                            <Paragraph>No items in this shop. Click &ldquo;+ New Item&rdquo; to add one.</Paragraph>
-                        )}
-                    </Card>
-                </GridItem>
-            </GridContainer>
-        </PageContainer>
+                {items.length === 0 ? (
+                    <StatusMessage>No items in this shop yet.</StatusMessage>
+                ) : (
+                    <Table hover>
+                        <Table.Head>
+                            <Table.Row>
+                                <Table.HeaderCell>
+                                    <span className="ds-sr-only">Image</span>
+                                </Table.HeaderCell>
+                                <Table.HeaderCell>Name</Table.HeaderCell>
+                                <Table.HeaderCell>Type</Table.HeaderCell>
+                                <Table.HeaderCell>Cost</Table.HeaderCell>
+                                <Table.HeaderCell>Status</Table.HeaderCell>
+                            </Table.Row>
+                        </Table.Head>
+                        <Table.Body>
+                            {items.map((item) => (
+                                <Table.Row key={item.id}>
+                                    <Table.Cell>
+                                        <Thumb>{item.image_url && <img src={item.image_url} alt="" />}</Thumb>
+                                    </Table.Cell>
+                                    <Table.Cell>
+                                        <Link className="ds-link" to={`/shop/${shop.id}/items/${item.id}/edit`}>
+                                            {item.name}
+                                        </Link>
+                                        {item.short_description && (
+                                            <div style={{ color: 'var(--tm-ink-muted)' }}>{item.short_description}</div>
+                                        )}
+                                    </Table.Cell>
+                                    <Table.Cell>{item.item_type}</Table.Cell>
+                                    <Table.Cell>
+                                        <Cost>{item.cost} gp</Cost>
+                                    </Table.Cell>
+                                    <Table.Cell>
+                                        <Status $sold={item.sold}>{item.sold ? 'Sold' : 'Available'}</Status>
+                                    </Table.Cell>
+                                </Table.Row>
+                            ))}
+                        </Table.Body>
+                    </Table>
+                )}
+            </Panel>
+        </WorkArea>
     )
 }

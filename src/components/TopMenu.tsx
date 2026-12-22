@@ -46,7 +46,7 @@ const DropdownMenu = styled.div<{ isOpen: boolean }>`
     background-color: var(--ds-color-surface-default);
     border: 1px solid var(--ds-color-border-subtle);
     border-radius: 0.5rem;
-    box-shadow: var(--box-shadow-default);
+    box-shadow: var(--tm-shadow-popover);
     min-width: 200px;
     display: ${(props) => (props.isOpen ? 'block' : 'none')};
     z-index: 1000;

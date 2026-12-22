@@ -44,12 +44,15 @@ export const PirateMap = () => {
     const markers: { position: [number, number]; text: string }[] = []
 
     return (
-        <MapContainer center={[500, 500]} zoom={1} crs={L.CRS.Simple} scrollWheelZoom={true}>
-            <ImageOverlay url={pirate} bounds={bounds} />
-            <ClickHandler onClick={handleMapClick} />
-            {markers.map((marker, index) => (
-                <MapMarker key={index} position={marker.position} popupText={marker.text} />
-            ))}
-        </MapContainer>
+        <main>
+            <h1 className="ds-sr-only">Pirat map</h1>
+            <MapContainer center={[500, 500]} zoom={1} crs={L.CRS.Simple} scrollWheelZoom={true}>
+                <ImageOverlay url={pirate} bounds={bounds} />
+                <ClickHandler onClick={handleMapClick} />
+                {markers.map((marker, index) => (
+                    <MapMarker key={index} position={marker.position} popupText={marker.text} />
+                ))}
+            </MapContainer>
+        </main>
     )
 }

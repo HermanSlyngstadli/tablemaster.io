@@ -9,7 +9,7 @@ interface ModalProps {
 
 function Modal({ children, open, onDismiss }: ModalProps) {
     return (
-        <Dialog open={open} onClose={onDismiss}>
+        <Dialog open={open} onClose={onDismiss} closeButton="Close" closedby="any">
             {children}
         </Dialog>
     )

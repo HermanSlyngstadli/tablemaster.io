@@ -130,7 +130,7 @@ const InfoPanel = styled.div`
     overflow-y: auto;
     background: var(--panel-bg-color);
     border-radius: var(--panel-border-radius);
-    box-shadow: var(--box-shadow-default);
+    box-shadow: var(--tm-shadow-popover);
     padding: 14px 16px;
     z-index: 5;
 `
@@ -774,7 +774,45 @@ export const MapCanvas = ({ model, renderOptions }: { model: MapModel; renderOpt
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
+                role="img"
+                aria-label="Generated map. The named places on it are listed below."
             />
+            {/* The map is pixels only; this gives screen readers the same places. */}
+            <div className="ds-sr-only">
+                <h2>Places on this map</h2>
+                {renderOptions.showSettlements && settlements.length > 0 && (
+                    <ul aria-label="Settlements">
+                        {settlements.map((s) => (
+                            <li key={`s-${s.cell}`}>
+                                {s.name}, {s.tier}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {renderOptions.showStates && states.states.length > 0 && (
+                    <ul aria-label="Kingdoms">
+                        {states.states.map((st) => (
+                            <li key={`k-${st.id}`}>{st.name}</li>
+                        ))}
+                    </ul>
+                )}
+                {renderOptions.showRegions && regions.regions.length > 0 && (
+                    <ul aria-label="Cultures">
+                        {regions.regions.map((r) => (
+                            <li key={`r-${r.id}`}>{r.name}</li>
+                        ))}
+                    </ul>
+                )}
+                {pointsOfInterest.length > 0 && (
+                    <ul aria-label="Points of interest">
+                        {pointsOfInterest.map((p) => (
+                            <li key={`p-${p.cell}`}>
+                                {p.name}, {POI_LABELS[p.type]}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
             {selected && (
                 <InfoPanel>
                     <InfoPanelHeader>

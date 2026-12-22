@@ -2,7 +2,7 @@
   "tablemaster": {
     "font-family": {
       "$type": "fontFamilies",
-      "$value": "Inter"
+      "$value": "Alegreya Sans"
     },
     "font-weight": {
       "medium": {

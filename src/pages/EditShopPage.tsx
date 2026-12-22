@@ -1,135 +1,127 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate, useParams, useLocation } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import styled from 'styled-components'
+import { Textfield, Textarea, Field, Label } from '@digdir/designsystemet-react'
 import { getShop } from '../services/getShop'
 import { updateShop } from '../services/updateShop'
 import { createShop } from '../services/createShop'
-import { PageContainer } from '../components/PageContainer'
-import { Button } from '../components/Button'
-import { Heading2, Label, Paragraph } from '../components/Typography'
-import { GridContainer, GridItem } from '../components/Grid'
-import { Database } from '../database-generated.types'
-import { Textfield, Textarea, Field, Input } from '@digdir/designsystemet-react'
+import { canManageShop, createCampaignShop, isExampleShop, Shop, ShopFields } from '../services/shops'
+import { useAuth } from '../contexts/AuthContext'
+import { useCampaign } from '../contexts/CampaignContext'
+import { useLibrary } from '../contexts/LibraryContext'
+import { Button, ButtonLink } from '../components/Button'
+import { Notice } from '../components/Notice'
+import { Panel } from '../components/Panel'
+import { PageHeader, StatusMessage, WorkArea } from '../components/WorkArea'
 
 const Form = styled.form`
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
+    gap: var(--tm-space-xl);
 `
 
 const ButtonGroup = styled.div`
     display: flex;
-    gap: 1rem;
-    margin-top: 1rem;
+    gap: var(--tm-space-sm);
+    flex-wrap: wrap;
 `
 
-const FormCard = styled.div`
-    background-color: var(--panel-bg-color);
-    border-radius: var(--panel-border-radius);
-    padding: 2rem;
-    box-shadow: var(--box-shadow-default);
+const FormPanel = styled(Panel)`
+    max-width: 720px;
 `
 
-type Shop = Database['public']['Tables']['shop']['Row']
+const EMPTY: ShopFields = { name: '', location: '', shop_type: '', description: '', opening_hours: '' }
 
+/*
+ * New shop (/shop/new) or edit (/shop/:id/edit). A new shop goes into the
+ * current campaign and gets the next S key; admins can make an example shop
+ * instead with /shop/new?example=1.
+ */
 export const EditShopPage = () => {
     const { shopId } = useParams<{ shopId?: string }>()
-    const location = useLocation()
+    const [searchParams] = useSearchParams()
     const navigate = useNavigate()
+    const { isAdmin } = useAuth()
+    const { campaign, ensureCampaign } = useCampaign()
+    const library = useLibrary()
+
+    const isNewShop = !shopId
+    const newExample = isNewShop && isAdmin && searchParams.get('example') === '1'
+
     const [shop, setShop] = useState<Shop | null>(null)
-    const [loading, setLoading] = useState(true)
+    const [loading, setLoading] = useState(!isNewShop)
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState<string | null>(null)
-    // Check if we're on the /admin/shop/new route or if shopId is 'new'
-    const isNewShop = location.pathname === '/admin/shop/new' || shopId === 'new'
-
-    const [formData, setFormData] = useState({
-        name: '',
-        location: '',
-        shop_type: '',
-        description: '',
-        opening_hours: '',
-    })
+    const [formData, setFormData] = useState<ShopFields>(EMPTY)
 
     useEffect(() => {
+        if (isNewShop) return
         const fetchShop = async () => {
-            if (isNewShop) {
-                // For new shops, just initialize empty form
-                setLoading(false)
-                return
-            }
-
-            if (!shopId) {
-                setError('No shop ID provided')
-                setLoading(false)
-                return
-            }
-
             try {
                 const shops = await getShop(shopId)
                 if (shops.length === 0) {
-                    setError('Shop not found')
-                    setLoading(false)
+                    setError("This shop doesn't exist, or it has been removed.")
                     return
                 }
-
-                const shopData = shops[0]
-                setShop(shopData)
+                const found = shops[0]
+                setShop(found)
                 setFormData({
-                    name: shopData.name || '',
-                    location: shopData.location || '',
-                    shop_type: shopData.shop_type || '',
-                    description: shopData.description || '',
-                    opening_hours: shopData.opening_hours || '',
+                    name: found.name || '',
+                    location: found.location || '',
+                    shop_type: found.shop_type || '',
+                    description: found.description || '',
+                    opening_hours: found.opening_hours || '',
                 })
             } catch (err) {
-                setError('Failed to fetch shop')
+                setError("Couldn't load this shop. Check your connection and reload the page.")
                 console.error(err)
             } finally {
                 setLoading(false)
             }
         }
-
         fetchShop()
     }, [shopId, isNewShop])
 
+    // Campaign shops are in the library, where every entry needs a name.
+    const example = newExample || (shop !== null && isExampleShop(shop))
+    const nameRequired = !example
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (nameRequired && !formData.name.trim()) {
+            setError('Give the shop a name. It is how the shop shows up in your library.')
+            return
+        }
 
         setSaving(true)
         setError(null)
 
+        const fields = {
+            name: formData.name.trim() || null,
+            location: formData.location.trim() || null,
+            shop_type: formData.shop_type.trim() || null,
+            description: formData.description.trim() || null,
+            opening_hours: formData.opening_hours.trim() || null,
+        }
+
         try {
-            if (isNewShop) {
-                // Create new shop
-                await createShop({
-                    name: formData.name || null,
-                    location: formData.location || null,
-                    shop_type: formData.shop_type || null,
-                    description: formData.description || null,
-                    opening_hours: formData.opening_hours || null,
-                })
-            } else {
-                // Update existing shop
-                if (!shopId) return
-                await updateShop(shopId, {
-                    name: formData.name || null,
-                    location: formData.location || null,
-                    shop_type: formData.shop_type || null,
-                    description: formData.description || null,
-                    opening_hours: formData.opening_hours || null,
-                })
+            if (newExample) {
+                const created = await createShop(fields)
+                navigate(`/shop/${created.id}/manage`)
+            } else if (isNewShop) {
+                const target = await ensureCampaign()
+                const created = await createCampaignShop(target.id, formData)
+                // The S entry was made in the database; fetch it into the library.
+                await library.reload()
+                navigate(`/shop/${created.id}/manage`)
+            } else if (shop) {
+                await updateShop(shop.id, fields)
+                // The database renames the S entry to match.
+                if (shop.library_entry_id) await library.reload()
+                navigate(`/shop/${shop.id}/manage`)
             }
-            navigate('/admin')
-        } catch (err: any) {
-            // Provide more specific error messages
-            if (err?.message?.includes('row-level security')) {
-                setError(
-                    'Permission denied: You must be logged in to create or edit shops. Please refresh the page and try again.'
-                )
-            } else {
-                setError(isNewShop ? 'Failed to create shop' : 'Failed to update shop')
-            }
+        } catch (err) {
+            setError(`${isNewShop ? "Couldn't create the shop" : "Couldn't save the shop"}: ${(err as Error).message}`)
             console.error(err)
         } finally {
             setSaving(false)
@@ -141,117 +133,113 @@ export const EditShopPage = () => {
         setFormData((prev) => ({ ...prev, [name]: value }))
     }
 
+    const back = shop
+        ? { to: `/shop/${shop.id}/manage`, label: shop.name || 'Shop' }
+        : newExample
+        ? { to: '/admin', label: 'Example shops' }
+        : { to: '/shop', label: 'All shops' }
+
     if (loading) {
         return (
-            <PageContainer>
-                <Heading2>Loading shop...</Heading2>
-            </PageContainer>
+            <WorkArea>
+                <StatusMessage role="status">Loading shop…</StatusMessage>
+            </WorkArea>
         )
     }
 
-    if (error && !shop) {
+    if (!isNewShop && !shop) {
         return (
-            <PageContainer>
-                <Heading2 style={{ color: 'red' }}>Error</Heading2>
-                <Paragraph>{error}</Paragraph>
-                <Button onClick={() => navigate('/admin')} style={{ marginTop: '1rem' }}>
-                    Back to Admin
-                </Button>
-            </PageContainer>
+            <WorkArea>
+                <PageHeader title="Edit shop" back={back} />
+                <Notice tone="error">{error}</Notice>
+            </WorkArea>
         )
     }
+
+    if (shop && !canManageShop(shop, isAdmin)) {
+        return (
+            <WorkArea>
+                <PageHeader title="Edit shop" back={back} />
+                <Notice tone="error">This is an example shop, and only admins can change it.</Notice>
+            </WorkArea>
+        )
+    }
+
+    const description = newExample
+        ? 'An example shop that everyone sees, signed in or not.'
+        : isNewShop
+        ? `The shop is saved in ${campaign?.name ?? 'your campaign'} and gets the next shop key, such as S3.`
+        : undefined
 
     return (
-        <PageContainer>
-            <GridContainer>
-                <GridItem large="span 12">
-                    <Heading2 style={{ marginTop: '2rem', marginBottom: '1rem' }}>
-                        {isNewShop ? 'Create New Shop' : 'Edit Shop'}
-                    </Heading2>
-                    {shop && !isNewShop && (
-                        <Paragraph style={{ marginBottom: '2rem', color: '#666' }}>ID: {shop.id}</Paragraph>
-                    )}
-                </GridItem>
+        <WorkArea>
+            <PageHeader
+                title={newExample ? 'New example shop' : isNewShop ? 'New shop' : 'Edit shop'}
+                description={description}
+                back={back}
+            />
+            <FormPanel>
+                <Form onSubmit={handleSubmit} noValidate>
+                    <Textfield
+                        label="Name"
+                        id="name"
+                        name="name"
+                        value={formData.name}
+                        onChange={(e) => handleChange(e as React.ChangeEvent<HTMLInputElement>)}
+                        placeholder="The Gilded Cauldron"
+                        required={nameRequired}
+                        aria-required={nameRequired}
+                    />
 
-                <GridItem large="span 8" small="span 12">
-                    <FormCard>
-                        <Form onSubmit={handleSubmit}>
-                            <Field>
-                                <Textfield
-                                    label="Name"
-                                    id="name"
-                                    name="name"
-                                    value={formData.name}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="Shop name"
-                                />
-                            </Field>
+                    <Textfield
+                        label="Location"
+                        id="location"
+                        name="location"
+                        value={formData.location}
+                        onChange={(e) => handleChange(e as React.ChangeEvent<HTMLInputElement>)}
+                        placeholder="Harbour Street, Sunnivik"
+                    />
 
-                            <Field>
-                                <Textfield
-                                    label="Location"
-                                    id="location"
-                                    name="location"
-                                    value={formData.location}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="Shop location"
-                                />
-                            </Field>
+                    <Textfield
+                        label="Shop type"
+                        description={example ? undefined : 'Also added as a tag in your library.'}
+                        id="shop_type"
+                        name="shop_type"
+                        value={formData.shop_type}
+                        onChange={(e) => handleChange(e as React.ChangeEvent<HTMLInputElement>)}
+                        placeholder="Apothecary, general store, smithy"
+                    />
 
-                            <Field>
-                                <Textfield
-                                    label="Shop Type"
-                                    id="shop_type"
-                                    name="shop_type"
-                                    value={formData.shop_type}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="e.g., Magic Shop, General Store"
-                                />
-                            </Field>
+                    <Field>
+                        <Label htmlFor="description">Description</Label>
+                        <Textarea
+                            id="description"
+                            name="description"
+                            value={formData.description}
+                            onChange={(e) => handleChange(e as React.ChangeEvent<HTMLTextAreaElement>)}
+                            rows={4}
+                        />
+                    </Field>
 
-                            <Field>
-                                <Label htmlFor="description">Description</Label>
-                                <Textarea
-                                    id="description"
-                                    name="description"
-                                    value={formData.description}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="Shop description"
-                                    rows={4}
-                                />
-                            </Field>
+                    <Textfield
+                        label="Opening hours"
+                        id="opening_hours"
+                        name="opening_hours"
+                        value={formData.opening_hours}
+                        onChange={(e) => handleChange(e as React.ChangeEvent<HTMLInputElement>)}
+                        placeholder="Dawn to dusk, closed on market days"
+                    />
 
-                            <Field>
-                                <Textfield
-                                    label="Opening Hours"
-                                    id="opening_hours"
-                                    name="opening_hours"
-                                    value={formData.opening_hours}
-                                    onChange={(e) => handleChange(e as any)}
-                                    placeholder="e.g., 9:00 AM - 6:00 PM"
-                                />
-                            </Field>
+                    {error && <Notice tone="error">{error}</Notice>}
 
-                            {error && <Paragraph style={{ color: 'red' }}>{error}</Paragraph>}
-
-                            <ButtonGroup>
-                                <Button disabled={saving} type="submit">
-                                    {saving
-                                        ? isNewShop
-                                            ? 'Creating...'
-                                            : 'Saving...'
-                                        : isNewShop
-                                        ? 'Create Shop'
-                                        : 'Save Changes'}
-                                </Button>
-                                <Button onClick={() => navigate('/admin')} variant="secondary">
-                                    Cancel
-                                </Button>
-                            </ButtonGroup>
-                        </Form>
-                    </FormCard>
-                </GridItem>
-            </GridContainer>
-        </PageContainer>
+                    <ButtonGroup>
+                        <Button disabled={saving} type="submit">
+                            {saving ? (isNewShop ? 'Creating…' : 'Saving…') : isNewShop ? 'Create shop' : 'Save changes'}
+                        </Button>
+                        <ButtonLink to={back.to}>Cancel</ButtonLink>
+                    </ButtonGroup>
+                </Form>
+            </FormPanel>
+        </WorkArea>
     )
 }

@@ -3,7 +3,6 @@ import styled from 'styled-components'
 import { Card, Heading, Paragraph } from '@digdir/designsystemet-react'
 import { MainContent } from '../components/MainContent'
 import { PageContainer } from '../components/PageContainer'
-import { SideNavigation } from '../components/SideNavigation'
 import { MapIcon } from '../components/icons/MapIcon'
 import makonosThumb from '../assets/map-card-makonos.jpg'
 import pirateThumb from '../assets/map-card-pirat.jpg'
@@ -104,7 +103,6 @@ const maps = [
 export const MapLandingPage = () => {
     return (
         <PageContainer>
-            <SideNavigation />
             <MainContent>
                 <PageHeading level={1} data-size="lg">
                     Maps
