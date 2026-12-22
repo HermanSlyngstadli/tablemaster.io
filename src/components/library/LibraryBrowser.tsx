@@ -1,9 +1,9 @@
-import React, { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import styled from 'styled-components'
 import { Search } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useLibrary } from '../../contexts/LibraryContext'
-import { toKeyedEntry } from '../../services/library'
+import { matchesQuery, toKeyedEntry } from '../../services/library'
 import { KEY_CATEGORIES, KeyCategory, keyCode } from '../keys/keys'
 import { KeyedLink } from '../keys/KeyedLink'
 import { Button } from '../Button'
@@ -111,7 +111,7 @@ const Chip = styled.button`
     }
 
     @media (max-width: 1279px) {
-        height: 40px;
+        height: 44px;
     }
 
     @media (max-width: 767px) {
@@ -165,12 +165,16 @@ type LibraryBrowserProps = {
     compact?: boolean
     /** The key code of the entry being viewed, such as "N12", to highlight it. */
     selectedCode?: string
+    /** Start with this search, such as from the header's search on a phone. */
+    initialQuery?: string
+    /** Put the cursor in the search box (only when the user just asked to search). */
+    focusSearch?: boolean
 }
 
-export const LibraryBrowser = ({ compact = false, selectedCode }: LibraryBrowserProps) => {
+export const LibraryBrowser = ({ compact = false, selectedCode, initialQuery = '', focusSearch = false }: LibraryBrowserProps) => {
     const { user, loading: authLoading, signInWithGoogle } = useAuth()
     const { entries, loading, error } = useLibrary()
-    const [query, setQuery] = useState('')
+    const [query, setQuery] = useState(initialQuery)
     const [category, setCategory] = useState<KeyCategory | null>(null)
     const resultsId = useId()
 
@@ -181,19 +185,7 @@ export const LibraryBrowser = ({ compact = false, selectedCode }: LibraryBrowser
     }, [entries])
 
     const shown = useMemo(() => {
-        const q = query.trim().toLowerCase()
-        return entries.filter((entry) => {
-            if (category && entry.category !== category) return false
-            if (!q) return true
-            const code = keyCode({ category: entry.category as KeyCategory, number: entry.number }).toLowerCase()
-            return (
-                code === q ||
-                code.startsWith(q) ||
-                entry.name.toLowerCase().includes(q) ||
-                (entry.description ?? '').toLowerCase().includes(q) ||
-                entry.tags.some((tag) => tag.toLowerCase().includes(q))
-            )
-        })
+        return entries.filter((entry) => (!category || entry.category === category) && matchesQuery(entry, query))
     }, [entries, query, category])
 
     if (authLoading) return null
@@ -226,6 +218,8 @@ export const LibraryBrowser = ({ compact = false, selectedCode }: LibraryBrowser
                 <Search size={18} aria-hidden />
                 <input
                     type="search"
+                    // eslint-disable-next-line jsx-a11y/no-autofocus -- only when the user asked to search
+                    autoFocus={focusSearch}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search names, tags or N12"

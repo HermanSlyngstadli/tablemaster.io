@@ -410,3 +410,29 @@ kbd {
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/*
+ * Touch (DESIGN.md: every control on tablet and phone is at least 44px tall).
+ * Small inline links keep their look and get a 44px-tall hit area. Plain links
+ * have no class; keyed links and back links opt in with .tm-hit.
+ */
+@media (max-width: 1279px) {
+    main a:not([class]),
+    .tm-hit {
+        position: relative;
+    }
+    main a:not([class])::after,
+    .tm-hit::after {
+        content: '';
+        position: absolute;
+        left: -4px;
+        right: -4px;
+        top: 50%;
+        height: max(100%, 44px);
+        transform: translateY(-50%);
+    }
+
+    .ds-input {
+        min-height: 44px;
+    }
+}

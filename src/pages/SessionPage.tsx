@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import styled from 'styled-components'
 import { Textfield } from '@digdir/designsystemet-react'
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Play, Plus, Trash2, X } from 'lucide-react'
 import { Button, ButtonLink } from '../components/Button'
 import { Notice } from '../components/Notice'
 import { Panel, PanelHeader } from '../components/Panel'
@@ -570,6 +570,14 @@ export const SessionPage = () => {
                 back={{ to: '/sessions', label: 'Sessions' }}
                 eyebrow={<span className="tm-label tm-numerals">Session {s.number}</span>}
                 title={s.title.trim() || `Session ${s.number}`}
+                actions={
+                    s.scenes.length > 0 && (
+                        <ButtonLink variant="primary" to={`/run/${s.number}`}>
+                            <Play size={18} aria-hidden />
+                            Run session
+                        </ButtonLink>
+                    )
+                }
             />
             <span className="ds-sr-only" role="status">
                 {announce}

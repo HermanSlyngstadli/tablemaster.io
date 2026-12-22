@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import styled from 'styled-components'
 import { ToggleGroup } from '@digdir/designsystemet-react'
@@ -25,22 +25,12 @@ import {
     stormPosition,
     stormSettings,
     type ContextKey,
-    type Effect,
     type ElementGroup,
     type ElementKey,
     type Scene,
     type SoundscapeSettings,
 } from '../soundscape/definitions'
-import { SoundscapeEngine } from '../soundscape/engine'
-
-type Status =
-    | { kind: 'idle' }
-    | { kind: 'loading'; loaded: number; total: number }
-    | { kind: 'playing' }
-    | {
-          kind: 'paused'
-      }
-    | { kind: 'error'; message: string }
+import { useSoundscape } from '../soundscape/useSoundscape'
 
 const Transport = styled.div`
     display: flex;
@@ -462,11 +452,7 @@ export const SoundscapePage = () => {
     const signedIn = !!user
 
     const [settings, setSettings] = useState<SoundscapeSettings>(DEFAULT_SETTINGS)
-    const [volume, setVolume] = useState(0.8)
-    const [status, setStatus] = useState<Status>({ kind: 'idle' })
-    const engine = useRef<SoundscapeEngine | null>(null)
-    const [loadingKeys, setLoadingKeys] = useState<ElementKey[]>([])
-    const [loadError, setLoadError] = useState<string | null>(null)
+    const { status, running, toggle, volume, setVolume, fire, playing, loadingKeys, loadError } = useSoundscape(settings)
     // Signed out, scenes are kept in this browser.
     const [localSaved, setLocalSaved] = useState<Scene[]>(loadSaved)
     const [saveName, setSaveName] = useState<string | null>(null)
@@ -483,10 +469,6 @@ export const SoundscapePage = () => {
     }, [naming])
 
     useEffect(() => localStorage.setItem(SAVED_KEY, JSON.stringify(localSaved)), [localSaved])
-
-    useEffect(() => () => engine.current?.dispose(), [])
-    useEffect(() => engine.current?.set(settings), [settings])
-    useEffect(() => engine.current?.setVolume(volume), [volume])
 
     // Signed in, your scenes are the campaign's ambiences made here, oldest first.
     const libraryScenes = useMemo(
@@ -518,80 +500,6 @@ export const SoundscapePage = () => {
             setOpenError(`There's no saved scene ${openCode} in this campaign.`)
         }
     }, [openCode, library.loading, library.findByCode])
-
-    // key -> { id, seconds }: id restarts the progress animation on re-trigger.
-    const [playing, setPlaying] = useState<Record<string, { id: number; seconds: number }>>({})
-    const running = status.kind === 'playing'
-
-    const fire = useCallback(
-        async (effect: Effect) => {
-            if (!engine.current || !running) return
-            let seconds: number
-            try {
-                seconds = await engine.current.trigger(effect)
-            } catch (err) {
-                setLoadError(err instanceof Error ? err.message : String(err))
-                return
-            }
-            const id = Date.now()
-            setPlaying((p) => ({ ...p, [effect.key]: { id, seconds } }))
-            setTimeout(
-                () =>
-                    setPlaying((p) => {
-                        if (p[effect.key]?.id !== id) return p
-                        const next = { ...p }
-                        delete next[effect.key]
-                        return next
-                    }),
-                seconds * 1000
-            )
-        },
-        [running]
-    )
-
-    // Number keys fire effects, so a GM can play them without looking.
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
-            const target = e.target as HTMLElement
-            const typing =
-                target.isContentEditable ||
-                target.tagName === 'TEXTAREA' ||
-                target.tagName === 'SELECT' ||
-                (target.tagName === 'INPUT' && (target as HTMLInputElement).type !== 'range')
-            if (typing) return
-            const effect = EFFECTS.find((fx) => fx.shortcut === e.key)
-            if (effect) {
-                e.preventDefault()
-                fire(effect)
-            }
-        }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-    }, [fire])
-
-    const toggle = async () => {
-        if (status.kind === 'playing') {
-            await engine.current?.stop()
-            setStatus({ kind: 'paused' })
-            return
-        }
-        try {
-            if (!engine.current) {
-                engine.current = new SoundscapeEngine(settings)
-                engine.current.setVolume(volume)
-                engine.current.onLoadingChange = setLoadingKeys
-                engine.current.onError = setLoadError
-            }
-            setStatus({ kind: 'loading', loaded: 0, total: 0 })
-            await engine.current.start((loaded, total) => setStatus({ kind: 'loading', loaded, total }))
-            setStatus({ kind: 'playing' })
-        } catch (err) {
-            engine.current?.dispose()
-            engine.current = null
-            setStatus({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-    }
 
     const update = (patch: Partial<SoundscapeSettings>) => setSettings((s) => ({ ...s, ...patch }))
     const storm = stormPosition(settings)

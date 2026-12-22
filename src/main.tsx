@@ -33,6 +33,7 @@ const LibraryEntryPage = lazy(() => import('./pages/LibraryEntryPage').then((m) 
 const SessionsPage = lazy(() => import('./pages/SessionsPage').then((m) => ({ default: m.SessionsPage })))
 const SessionPage = lazy(() => import('./pages/SessionPage').then((m) => ({ default: m.SessionPage })))
 const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then((m) => ({ default: m.CampaignsPage })))
+const RunPage = lazy(() => import('./pages/RunPage').then((m) => ({ default: m.RunPage })))
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })))
 
 // /admin/shop/:id/... → /shop/:id/manage (or the same sub-page under /shop)
@@ -158,6 +159,9 @@ const router = createBrowserRouter([
             { path: '/admin/shop/:shopId/*', element: <OldAdminShopRedirect /> },
         ],
     },
+    // Run mode fills the window at night, without the frame.
+    { path: '/run', element: <RunPage /> },
+    { path: '/run/:number', element: <RunPage /> },
     // The prepared Leaflet maps fill the whole window, without the frame.
     {
         path: '/map/makonos',
@@ -180,6 +184,7 @@ const router = createBrowserRouter([
 // One title per page, so tabs, history and screen readers can tell pages apart.
 // Most specific patterns first.
 const PAGE_TITLES: [RegExp, string][] = [
+    [/^\/run/, 'Run mode'],
     [/^\/tools/, 'Tools'],
     [/^\/sessions\/.+/, 'Session'],
     [/^\/sessions/, 'Sessions'],

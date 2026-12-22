@@ -44,6 +44,7 @@ export const toKeyedEntry = (row: LibraryRow): KeyedEntry => {
         to: `/library/${keyCode({ category, number: row.number })}`,
         tags: row.tags,
         description: row.description ?? undefined,
+        id: row.id,
     }
 }
 
@@ -97,4 +98,17 @@ export const nextKeyNumber = async (campaignId: string, category: KeyCategory): 
     const { data, error } = await supabase.rpc('next_library_key', { p_campaign_id: campaignId, p_category: category })
     if (error) throw error
     return data
+}
+
+/** Whether an entry matches a search: its key ("n12", "n1"), name, description or tags. */
+export const matchesQuery = (entry: Pick<LibraryRow, 'category' | 'number' | 'name' | 'description' | 'tags'>, query: string) => {
+    const q = query.trim().toLowerCase()
+    if (!q) return true
+    const code = `${entry.category}${entry.number}`.toLowerCase()
+    return (
+        code.startsWith(q) ||
+        entry.name.toLowerCase().includes(q) ||
+        (entry.description ?? '').toLowerCase().includes(q) ||
+        entry.tags.some((tag) => tag.toLowerCase().includes(q))
+    )
 }

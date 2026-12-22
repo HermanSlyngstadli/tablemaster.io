@@ -65,7 +65,7 @@ const Actions = styled.div`
     flex-wrap: wrap;
 `
 
-const Back = styled(Link)`
+const Back = styled(Link).attrs({ className: 'tm-hit' })`
     display: inline-flex;
     align-items: center;
     gap: var(--tm-space-xs);

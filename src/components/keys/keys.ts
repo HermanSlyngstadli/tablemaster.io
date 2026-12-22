@@ -26,6 +26,8 @@ export type KeyedEntry = {
     description?: string
     /** Where the entry is used, such as "Session 3, scene 2". */
     usedIn?: string[]
+    /** The library entry's id; with it, the preview looks up where it is used. */
+    id?: string
 }
 
 /** "N12" */

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import styled from 'styled-components'
 import { Textfield } from '@digdir/designsystemet-react'
-import { Plus } from 'lucide-react'
+import { Play, Plus } from 'lucide-react'
 import { Button, ButtonLink } from '../components/Button'
 import { Notice } from '../components/Notice'
 import { Panel, PanelHeader } from '../components/Panel'
@@ -292,6 +292,12 @@ export const CampaignHome = () => {
                                     <ButtonLink variant="primary" to={`/sessions/${next.session.number}`}>
                                         Prepare session
                                     </ButtonLink>
+                                    {next.session.scenes.length > 0 && (
+                                        <ButtonLink variant="ghost" to={`/run/${next.session.number}`}>
+                                            <Play size={18} aria-hidden />
+                                            Run session
+                                        </ButtonLink>
+                                    )}
                                 </Actions>
                             </NextSession>
                         ) : (

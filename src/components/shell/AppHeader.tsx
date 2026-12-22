@@ -1,8 +1,8 @@
 import React from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import styled, { css } from 'styled-components'
 import { Avatar, Dropdown, Popover, ToggleGroup } from '@digdir/designsystemet-react'
-import { Check, ChevronDown, Library } from 'lucide-react'
+import { Check, ChevronDown, Library, Play, Search } from 'lucide-react'
 import { SettingsIcon } from '../icons/SettingsIcon'
 import { LIBRARY_PANEL_ID } from '../library/LibraryPanel'
 import { UserIcon } from '../icons/UserIcon'
@@ -10,6 +10,7 @@ import { MoonIcon, SystemIcon, ThemeIcon } from '../icons/ThemeIcon'
 import { useAuth } from '../../contexts/AuthContext'
 import { useCampaign } from '../../contexts/CampaignContext'
 import { useTheme } from '../../contexts/ThemeContext'
+import { HeaderSearch } from './HeaderSearch'
 
 const ICON_SIZE = 20
 
@@ -26,6 +27,8 @@ const Header = styled.header`
     border-bottom: 1px solid var(--tm-plum-line);
 
     @media (max-width: 767px) {
+        /* Tighter, so the campaign name keeps its room beside search and Run. */
+        gap: var(--tm-space-xs);
         padding: 0 var(--tm-space-sm) 0 var(--tm-space-lg);
     }
 `
@@ -393,6 +396,57 @@ const LibraryToggle = styled(HeaderButton)`
     }
 `
 
+// Phones: an icon that opens the library page with the cursor in its search.
+const SearchLink = styled(Link)`
+    ${headerButton}
+
+    @media (min-width: 768px) {
+        display: none;
+    }
+`
+
+// DESIGN.md: On Plum fill with plum text and a play icon. Icon-only on phones.
+const RunLink = styled(Link)`
+    ${headerButton}
+    padding: 0 var(--tm-space-md);
+    background: var(--tm-on-plum);
+    color: var(--tm-plum);
+    font-weight: 700;
+
+    &:hover {
+        background: #e6dbe2;
+        color: var(--tm-plum);
+    }
+    &:active {
+        background: #d6c8d1;
+    }
+
+    @media (max-width: 767px) {
+        padding: 0;
+        & > span {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            white-space: nowrap;
+        }
+    }
+`
+
+/** Runs the session you're looking at, else the next one (/run picks it). */
+const RunButton = () => {
+    const onSession = useMatch('/sessions/:number')
+    const number = onSession?.params.number
+    const to = number && /^\d+$/.test(number) ? `/run/${number}` : '/run'
+    return (
+        <RunLink to={to} aria-label={number ? `Run session ${number}` : 'Run the next session'}>
+            <Play size={18} aria-hidden fill="currentColor" />
+            <span>Run</span>
+        </RunLink>
+    )
+}
+
 type AppHeaderProps = {
     /** The library toggle; left out where the library is a page (phones, /library). */
     library?: { open: boolean; onToggle: () => void }
@@ -407,8 +461,16 @@ export const AppHeader = ({ library }: AppHeaderProps) => {
                 <BrandName $compact={!!user}>TableMaster</BrandName>
             </Brand>
             <CampaignSwitcher />
-            {/* Search and the Run button arrive with run mode. */}
             <Spacer />
+            {user && (
+                <>
+                    <HeaderSearch />
+                    <SearchLink to="/library?search" aria-label="Search the library">
+                        <Search size={20} aria-hidden />
+                    </SearchLink>
+                    <RunButton />
+                </>
+            )}
             {library && (
                 <LibraryToggle
                     id="library-toggle"

@@ -3,6 +3,22 @@ import { Link } from 'react-router-dom'
 import styled from 'styled-components'
 import { KeyedEntry, keyAccessibleName, keyCode } from './keys'
 import { KeyPreview } from './KeyPreview'
+import { listUsage } from '../../services/sessions'
+
+// Where entries are used, looked up when a preview opens and kept briefly, so
+// hovering along a list doesn't ask the database again and again.
+const USAGE_TTL = 30_000
+const usageCache = new Map<string, { at: number; labels: Promise<string[]> }>()
+const usageOf = (id: string) => {
+    const hit = usageCache.get(id)
+    if (hit && Date.now() - hit.at < USAGE_TTL) return hit.labels
+    const labels = listUsage(id).then(
+        (uses) => uses.map((u) => u.label),
+        () => [] as string[]
+    )
+    usageCache.set(id, { at: Date.now(), labels })
+    return labels
+}
 
 /*
  * Keyed link (DESIGN.md's signature element): "N12 Mirandir".
@@ -16,7 +32,7 @@ import { KeyPreview } from './KeyPreview'
  * preview after a short pause.
  */
 
-const Chip = styled(Link)<{ $dense: boolean }>`
+const Chip = styled(Link).attrs({ className: 'tm-hit' })<{ $dense: boolean }>`
     display: inline-flex;
     align-items: baseline;
     gap: 5px;
@@ -96,6 +112,16 @@ export const KeyedLink = ({ entry, dense = false, preview = true }: KeyedLinkPro
 
     useEffect(() => clearTimers, [])
 
+    const [usedIn, setUsedIn] = useState<string[] | undefined>(entry.usedIn)
+    useEffect(() => {
+        if (!open || !entry.id || entry.usedIn) return
+        let cancelled = false
+        usageOf(entry.id).then((labels) => !cancelled && setUsedIn(labels))
+        return () => {
+            cancelled = true
+        }
+    }, [open, entry.id, entry.usedIn])
+
     const canPreview = preview && (entry.description || entry.tags?.length || entry.usedIn?.length)
 
     const handlers = canPreview
@@ -136,7 +162,7 @@ export const KeyedLink = ({ entry, dense = false, preview = true }: KeyedLinkPro
             {open && anchorRef.current && (
                 <KeyPreview
                     id={previewId}
-                    entry={entry}
+                    entry={usedIn ? { ...entry, usedIn } : entry}
                     anchor={anchorRef.current}
                     onPointerEnter={clearTimers}
                     onPointerLeave={scheduleClose}
