@@ -22,6 +22,8 @@ const ShopPage = lazy(() => import('./pages/ShopPage').then((m) => ({ default: m
 const MakonosMap = lazy(() => import('./pages/MakonosMap').then((m) => ({ default: m.MakonosMap })))
 const AnkrealMap = lazy(() => import('./pages/AnkrealMap').then((m) => ({ default: m.AnkrealMap })))
 const PirateMap = lazy(() => import('./pages/PirateMap').then((m) => ({ default: m.PirateMap })))
+const MapUploadPage = lazy(() => import('./pages/MapUploadPage').then((m) => ({ default: m.MapUploadPage })))
+const MapViewPage = lazy(() => import('./pages/MapViewPage').then((m) => ({ default: m.MapViewPage })))
 const FantasyMap = lazy(() => import('./pages/FantasyMap').then((m) => ({ default: m.FantasyMap })))
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })))
 const EditShopPage = lazy(() => import('./pages/EditShopPage').then((m) => ({ default: m.EditShopPage })))
@@ -72,6 +74,12 @@ const router = createBrowserRouter([
             {
                 path: '/map/fantasy',
                 element: <FantasyMap />,
+            },
+            { path: '/map/upload', element: <MapUploadPage /> },
+            {
+                // An uploaded map by its key, such as /map/view/M7
+                path: '/map/view/:code',
+                element: <MapViewPage />,
             },
             {
                 path: '/library',
@@ -194,6 +202,8 @@ const PAGE_TITLES: [RegExp, string][] = [
     [/^\/map\/ankreal/, 'Ankreal map'],
     [/^\/map\/pirat/, 'Pirat map'],
     [/^\/map\/fantasy/, 'Map generator'],
+    [/^\/map\/upload/, 'Upload a map'],
+    [/^\/map\/view/, 'Map'],
     [/^\/map/, 'Maps'],
     [/^\/soundscape/, 'Soundscape'],
     [/^\/design/, 'Keyed links'],

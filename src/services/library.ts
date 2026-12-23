@@ -5,6 +5,8 @@ import { KeyCategory, KeyedEntry, keyCode } from '../components/keys/keys'
 export type LibraryRow = Database['public']['Tables']['library_entry']['Row']
 
 export type NewLibraryEntry = {
+    /** Set only when files must be stored under the entry's id before it is saved. */
+    id?: string
     campaignId: string
     category: KeyCategory
     name: string
@@ -29,6 +31,7 @@ export const openLinkFor = (row: LibraryRow): { to: string; label: string } => {
     const category = row.category as KeyCategory
     const tool = (row.data as { tool?: string } | null)?.tool
     const code = keyCode({ category, number: row.number })
+    if (tool === 'map-upload') return { to: `/map/view/${code}`, label: 'map' }
     if (tool === 'maps') return { to: `/map/fantasy?open=${code}`, label: 'map' }
     if (tool === 'sounds') return { to: `/soundscape?open=${code}`, label: 'in soundscape' }
     return TOOL_FOR_CATEGORY[category]
@@ -64,6 +67,7 @@ export const createEntry = async (entry: NewLibraryEntry): Promise<LibraryRow> =
     const { data, error } = await supabase
         .from('library_entry')
         .insert({
+            ...(entry.id ? { id: entry.id } : {}),
             campaign_id: entry.campaignId,
             category: entry.category,
             name: entry.name,
