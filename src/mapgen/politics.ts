@@ -3,6 +3,7 @@ import { Heights } from './heightmap'
 import { Point } from './points'
 import { traceBoundaries, smoothPath } from './boundaries'
 import { NamingStyle } from './naming'
+import { basisFromStyle, cleanBasis, NameBasis } from './nameIdeas'
 import { StateLayer } from './states'
 import { RegionLayer } from './regions'
 import { ProvinceLayer } from './provinces'
@@ -37,7 +38,24 @@ export type MapEdits = {
     kingdoms?: Record<string, KingdomEdit>
     /** Which kingdom each moved region now belongs to. */
     provinces?: Record<string, { kingdom?: number }>
-    cultures?: Record<string, { name?: string; style?: NamingStyle }>
+    cultures?: Record<string, CultureEdit>
+}
+
+export type CultureEdit = {
+    name?: string
+    /** What its names are based on; replaces `style`. */
+    basis?: NameBasis
+    /** The single style older maps saved before a culture could mix styles. */
+    style?: NamingStyle
+    /** A few words on who they are, for the table. */
+    about?: string
+}
+
+/** The mix a culture was given by hand, or null if it still names as generated. */
+export const editedBasis = (edit: CultureEdit | undefined): NameBasis | null => {
+    const basis = cleanBasis(edit?.basis)
+    if (basis.length > 0) return basis
+    return edit?.style ? basisFromStyle(edit.style) : null
 }
 
 export interface Kingdom {
@@ -58,9 +76,13 @@ export interface Culture {
     id: number
     name: string
     named: boolean
-    namingStyle: NamingStyle
+    /** What its names are based on now. */
+    basis: NameBasis
+    /** Whether that mix was set by hand. */
+    redefined: boolean
     /** The style it was generated with, so a change can be undone. */
     baseStyle: NamingStyle
+    about: string | null
     color: string
     provinces: number[]
 }
@@ -164,8 +186,10 @@ export function applyEdits(
             id: r.id,
             name: edit.name ?? r.name,
             named: !!edit.name,
-            namingStyle: edit.style ?? r.namingStyle,
+            basis: editedBasis(edit) ?? basisFromStyle(r.namingStyle),
+            redefined: editedBasis(edit) !== null,
             baseStyle: r.namingStyle,
+            about: edit.about?.trim() || null,
             color: r.color,
             provinces: provinces.provinces.filter((p) => p.culture === r.id).map((p) => p.id),
         }

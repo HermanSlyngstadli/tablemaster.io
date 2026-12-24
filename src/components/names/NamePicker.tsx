@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import styled from 'styled-components'
 import { Field, Label, Textfield } from '@digdir/designsystemet-react'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '../Button'
 import { SourceSelect } from './SourceSelect'
-import { PLACES, quickNames } from '../../names/sources'
+import { PLACES, quickNames, Source } from '../../names/sources'
+import { basisKey, basisLabel, basisList, NameBasis } from '../../mapgen/nameIdeas'
 
 /*
  * The name generator, cut down to fit a tool panel: pick a style, pick one of
@@ -94,18 +95,37 @@ type NamePickerProps = {
     current: string
     /** A key in PLACES. */
     initialStyle: string
+    /** A culture on the map with its own mix, offered first and picked. */
+    culture?: { name: string; basis: NameBasis } | null
     value: string
     onChange: (name: string, style: string | null) => void
 }
 
-export const NamePicker = ({ current, initialStyle, value, onChange }: NamePickerProps) => {
+export const NamePicker = ({ current, initialStyle, culture, value, onChange }: NamePickerProps) => {
     const id = useId()
-    const [style, setStyle] = useState(PLACES[initialStyle] ? initialStyle : 'nordic')
+    const sources = useMemo<Record<string, Source>>(
+        () =>
+            culture
+                ? {
+                      culture: {
+                          label: `${culture.name} (${basisLabel(culture.basis)})`,
+                          group: 'This map',
+                          list: basisList(culture.basis),
+                      },
+                      ...PLACES,
+                  }
+                : PLACES,
+        [culture?.name, culture && basisKey(culture.basis)]
+    )
+    const [style, setStyle] = useState(culture ? 'culture' : PLACES[initialStyle] ? initialStyle : 'nordic')
     const [names, setNames] = useState<string[]>([])
     const [typed, setTyped] = useState('')
 
     // A new batch whenever the style changes; "More names" rolls on demand.
-    const roll = useCallback(() => setNames(quickNames(PLACES[style].list, COUNT, [current])), [style, current])
+    const roll = useCallback(
+        () => setNames(quickNames((sources[style] ?? PLACES.nordic).list, COUNT, [current])),
+        [sources, style, current]
+    )
     useEffect(roll, [roll])
 
     const pick = (name: string, fromStyle: string | null) => {
@@ -117,7 +137,7 @@ export const NamePicker = ({ current, initialStyle, value, onChange }: NamePicke
         <Stack>
             <Field>
                 <Label htmlFor={`${id}-style`}>Style</Label>
-                <SourceSelect id={`${id}-style`} value={style} onChange={setStyle} sources={PLACES} />
+                <SourceSelect id={`${id}-style`} value={style} onChange={setStyle} sources={sources} />
             </Field>
 
             <Choices>

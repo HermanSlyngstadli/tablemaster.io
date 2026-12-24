@@ -52,7 +52,11 @@ import { bigramSet, buildTables, generateBatch, normalizeName } from '../nameSyn
 // Source lists
 // ---------------------------------------------------------------------------
 
-export type Source = { label: string; group: 'Fantasy' | 'Real-world inspired' | 'Creatures'; list: string[] }
+export type Source = {
+    label: string
+    group: 'This map' | 'Fantasy' | 'Real-world inspired' | 'Creatures'
+    list: string[]
+}
 export type CategoryKey = 'people' | 'places' | 'creatures'
 
 export const PEOPLE: Record<string, Source> = {
@@ -266,8 +270,10 @@ export const lengthRange = (list: string[], preset: LengthKey) => {
  */
 export const quickNames = (list: string[], count: number, avoid: string[] = []): string[] => {
     const tables = buildTables(list)
-    const sourceBigrams = list.map(normalizeName).filter(Boolean).map(bigramSet)
-    const exclude = new Set([...list, ...avoid].map(normalizeName))
+    // A culture's mix repeats lists to weight them; the checks need each name once.
+    const unique = [...new Set(list)]
+    const sourceBigrams = unique.map(normalizeName).filter(Boolean).map(bigramSet)
+    const exclude = new Set([...unique, ...avoid].map(normalizeName))
     const { minLen, maxLen } = lengthRange(list, 'medium')
     const names: string[] = []
     for (let order = DEFAULT_CHANNELS.order; order >= 1 && names.length < count; order--) {

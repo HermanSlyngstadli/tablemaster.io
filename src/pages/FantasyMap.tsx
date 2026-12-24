@@ -17,6 +17,7 @@ import {
     ChangeKingdomPanel,
     ContentsPanel,
     ContentsTab,
+    CulturePanel,
     KingdomPanel,
     NEW_KINGDOM,
     RegionPanel,
@@ -48,9 +49,9 @@ import { TemplateName, TEMPLATES } from '../mapgen/heightmap'
 import { randomSeed } from '../mapgen/rng'
 import { defaultRenderOptions, RenderOptions } from '../mapgen/renderOptions'
 import { useMapLayers } from '../mapgen/useMapLayers'
-import { MapEdits, neighbouringKingdoms, nextKingdomId } from '../mapgen/politics'
+import { CultureEdit, MapEdits, neighbouringKingdoms, nextKingdomId } from '../mapgen/politics'
 import { NamingStyle, resolveNamingStyle } from '../mapgen/naming'
-import { nameIdeas } from '../mapgen/nameIdeas'
+import { basisFromStyle, NameBasis, nameIdeas } from '../mapgen/nameIdeas'
 import { LibraryRow, nextKeyNumber, toKeyedEntry } from '../services/library'
 import { Json } from '../database-generated.types'
 
@@ -88,6 +89,7 @@ type AreaPanel =
     | { kind: 'kingdom'; id: number }
     | { kind: 'change'; id: number }
     | { kind: 'province'; id: number }
+    | { kind: 'culture'; id: number }
     | { kind: 'contents' }
     | null
 
@@ -101,6 +103,8 @@ type PlaceEntryData = {
 
 // The map's naming styles are a subset of the name generator's place styles.
 const PICKER_STYLE: Record<string, string> = { dyr: 'norwegianNature' }
+// The name picker's source for a redefined culture's own mix.
+const CULTURE_SOURCE = 'culture'
 
 const TIER_LABEL = { city: 'City', town: 'Town', village: 'Village' } as const
 
@@ -927,11 +931,12 @@ export const FantasyMap = () => {
         setNamingError(null)
         try {
             const tier = TIER_LABEL[naming.tier]
-            const styleLabel = chosen.style ? PLACES[chosen.style]?.label : null
+            const culture = chosen.style === CULTURE_SOURCE ? pickerCulture(naming.cell) : null
+            const styleLabel = culture ? culture.name : chosen.style ? PLACES[chosen.style]?.label : null
             const data: PlaceEntryData = {
                 tool: 'names',
                 kind: 'places',
-                style: chosen.style,
+                style: culture ? culture.basis[0]?.style ?? null : chosen.style,
                 map: { entry: entry?.id ?? null, cell: naming.cell },
             }
             const row = await library.add({
@@ -1062,7 +1067,11 @@ export const FantasyMap = () => {
         const province = provinces.provinces[id]
         if (!province) return
         if (to === NEW_KINGDOM) {
-            const name = nameIdeas(province.namingStyle, 1, [province.name])[0] ?? `${province.name} realm`
+            const basis =
+                province.culture !== -1
+                    ? politics.cultures[province.culture]?.basis ?? basisFromStyle(province.namingStyle)
+                    : basisFromStyle(province.namingStyle)
+            const name = nameIdeas(basis, 1, [province.name])[0] ?? `${province.name} realm`
             const made = newKingdom(edits, name, province.namingStyle, [id])
             changeEdits(() => made.edits)
             setAnnounce(`${province.name} is now the kingdom of ${name}`)
@@ -1072,8 +1081,20 @@ export const FantasyMap = () => {
         }
     }
 
-    const editCulture = (id: number, patch: { name?: string; style?: NamingStyle }) =>
+    const editCulture = (id: number, patch: Partial<CultureEdit>) =>
         changeEdits((e) => ({ ...e, cultures: { ...e.cultures, [id]: { ...e.cultures?.[id], ...patch } } }))
+
+    // A new mix replaces any single style an older map saved.
+    const redefineCulture = (id: number, basis: NameBasis | undefined) => {
+        changeEdits((e) => {
+            const rest: CultureEdit = { ...e.cultures?.[id] }
+            delete rest.style
+            delete rest.basis
+            return { ...e, cultures: { ...e.cultures, [id]: basis ? { ...rest, basis } : rest } }
+        })
+        const name = politics.cultures[id]?.name ?? 'The culture'
+        setAnnounce(basis ? `${name} now names its places from the new mix` : `${name} names its places as generated`)
+    }
 
     // A click on the map picks a kingdom when Kingdoms is on, else a region when
     // Regions is on; a click on a marker or nothing closes the card.
@@ -1088,6 +1109,8 @@ export const FantasyMap = () => {
             setArea({ kind: 'kingdom', id: politics.owner[cell] })
         } else if (renderOptions.showProvinces && provinces.owner[cell] !== -1) {
             setArea({ kind: 'province', id: provinces.owner[cell] })
+        } else if (renderOptions.showRegions && layers.regions.owner[cell] !== -1) {
+            setArea({ kind: 'culture', id: layers.regions.owner[cell] })
         } else setArea(null)
     }
 
@@ -1113,19 +1136,22 @@ export const FantasyMap = () => {
         return () => window.removeEventListener('keydown', onKey)
     }, [area])
 
-    // The style a settlement's name is suggested in, as the map named it.
-    const styleForCell = (cell: number): NamingStyle => {
-        const culture = layers.regions.owner[cell]
-        const edited = culture !== -1 ? edits.cultures?.[culture]?.style : undefined
-        if (edited) return edited
-        return resolveNamingStyle(
+    // A settlement in a redefined culture is offered names in that culture's mix.
+    const pickerCulture = (cell: number) => {
+        const id = layers.regions.owner[cell]
+        const culture = id !== -1 ? politics.cultures[id] : undefined
+        return culture?.redefined ? { name: culture.name, basis: culture.basis } : null
+    }
+
+    // Otherwise, the style the map named it in.
+    const styleForCell = (cell: number): NamingStyle =>
+        resolveNamingStyle(
             cell,
             layers.states.owner,
             layers.states.states.map((st) => st.namingStyle),
             layers.regions.owner,
             layers.regions.regions.map((r) => r.namingStyle)
         )
-    }
 
     const canKeep = confirmed && signedIn && !!entry
 
@@ -1136,6 +1162,7 @@ export const FantasyMap = () => {
     const hintFor = () => {
         if (renderOptions.showStates) return 'Kingdoms layer is on, so clicks pick kingdoms.'
         if (renderOptions.showProvinces) return 'Regions layer is on, so clicks pick regions.'
+        if (renderOptions.showRegions) return 'Cultures layer is on, so clicks pick cultures.'
         if (!signedIn || !entry) return 'Sign in to save this map and keep its places.'
         const left = Math.max(0, counts.total - counts.named)
         return `Click any settlement to keep it or name it. ${left === 1 ? '1 is' : `${left} are`} still unnamed.`
@@ -1163,16 +1190,24 @@ export const FantasyMap = () => {
             ? { kind: 'kingdom', id: area.id }
             : area?.kind === 'province'
             ? { kind: 'province', id: area.id }
+            : area?.kind === 'culture'
+            ? { kind: 'culture', id: area.id }
             : null
 
-    const cultureOfKingdom = (id: number) => {
+    const mainCulture = (id: number) => {
         const sizes = new Map<number, number>()
         for (const p of politics.byId.get(id)?.provinces ?? []) {
             const c = provinces.provinces[p].culture
             if (c !== -1) sizes.set(c, (sizes.get(c) ?? 0) + provinces.provinces[p].size)
         }
         const top = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]
-        return top ? politics.cultures[top[0]]?.name ?? null : null
+        return top ? politics.cultures[top[0]] ?? null : null
+    }
+    const cultureOfKingdom = (id: number) => mainCulture(id)?.name ?? null
+    // A kingdom's name ideas follow its main culture once that's redefined.
+    const kingdomBasis = (id: number, style: NamingStyle) => {
+        const culture = mainCulture(id)
+        return culture?.redefined ? culture.basis : basisFromStyle(style)
     }
 
     const capitalName = (cell: number) => {
@@ -1204,7 +1239,7 @@ export const FantasyMap = () => {
                     key={`k${k.id}`}
                     inline={inline}
                     name={kingdomName(k.id)}
-                    style={k.namingStyle}
+                    basis={kingdomBasis(k.id, k.namingStyle)}
                     regionsCount={k.provinces.length}
                     cultureName={cultureOfKingdom(k.id)}
                     regionNames={k.provinces.map((p) => provinces.provinces[p].name)}
@@ -1248,7 +1283,7 @@ export const FantasyMap = () => {
                     key={`c${k.id}`}
                     inline={inline}
                     name={kingdomName(k.id)}
-                    style={k.namingStyle}
+                    basis={kingdomBasis(k.id, k.namingStyle)}
                     regions={k.provinces.map((p) => ({
                         id: p,
                         name: provinces.provinces[p].name,
@@ -1278,7 +1313,36 @@ export const FantasyMap = () => {
                     kingdom={politics.provinceKingdom[p.id]}
                     kingdoms={kingdomList}
                     cultureName={p.culture !== -1 ? politics.cultures[p.culture]?.name ?? null : null}
+                    onCulture={p.culture !== -1 ? () => setArea({ kind: 'culture', id: p.culture }) : undefined}
                     onMove={(to) => moveProvince(p.id, to)}
+                    onClose={() => setArea(null)}
+                />
+            )
+        }
+        if (area.kind === 'culture') {
+            const c = politics.cultures[area.id]
+            if (!c) return null
+            return (
+                <CulturePanel
+                    key={`u${c.id}`}
+                    inline={inline}
+                    name={c.name}
+                    regionNames={c.provinces.map((p) => provinces.provinces[p].name)}
+                    unkeptPlaces={
+                        settlements.filter((st) => layers.regions.owner[st.cell] === c.id && !keptCells.has(st.cell))
+                            .length
+                    }
+                    basis={c.basis}
+                    redefined={c.redefined}
+                    generatedStyle={basisFromStyle(c.baseStyle)[0].style}
+                    about={c.about}
+                    onName={(name) => {
+                        editCulture(c.id, { name })
+                        setAnnounce(`Named ${name}`)
+                    }}
+                    onBasis={(basis) => redefineCulture(c.id, basis)}
+                    onReset={() => redefineCulture(c.id, undefined)}
+                    onAbout={(about) => editCulture(c.id, { about: about || undefined })}
                     onClose={() => setArea(null)}
                 />
             )
@@ -1319,11 +1383,9 @@ export const FantasyMap = () => {
                     id: c.id,
                     name: c.name,
                     named: c.named,
-                    style: c.namingStyle,
+                    basis: c.basis,
                     regions: c.provinces.length,
-                    unkeptPlaces: settlements.filter(
-                        (st) => layers.regions.owner[st.cell] === c.id && !keptCells.has(st.cell)
-                    ).length,
+                    about: c.about,
                 }))}
                 canKeep={canKeep}
                 onPlace={(cell) => {
@@ -1340,8 +1402,10 @@ export const FantasyMap = () => {
                     setRender('showProvinces', true)
                     setArea({ kind: 'province', id })
                 }}
-                onCultureName={(id, name) => editCulture(id, { name })}
-                onCultureStyle={(id, style) => editCulture(id, { style })}
+                onCulture={(id) => {
+                    setRender('showRegions', true)
+                    setArea({ kind: 'culture', id })
+                }}
                 onClose={() => setArea(null)}
             />
         )
@@ -1728,6 +1792,7 @@ export const FantasyMap = () => {
                 key={`${naming.cell}:${naming.name}`}
                 current={naming.name}
                 initialStyle={PICKER_STYLE[naming.style] ?? naming.style}
+                culture={pickerCulture(naming.cell)}
                 value={chosen.name}
                 onChange={(name, style) => setChosen({ name, style })}
             />

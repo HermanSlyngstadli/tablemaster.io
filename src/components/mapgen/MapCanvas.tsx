@@ -235,7 +235,7 @@ function clampTransform(
 }
 
 /** A kingdom or region picked on the map, drawn with an outline. */
-export type MapHighlight = { kind: 'kingdom' | 'province'; id: number }
+export type MapHighlight = { kind: 'kingdom' | 'province' | 'culture'; id: number }
 
 type MapCanvasProps = {
     model: MapModel
@@ -326,9 +326,14 @@ export const MapCanvas = ({
     // The picked kingdom's or region's outline.
     const highlightPaths = useMemo(() => {
         if (!highlight) return []
-        const owner = highlight.kind === 'kingdom' ? politics.owner : provinces.owner
+        const owner =
+            highlight.kind === 'kingdom'
+                ? politics.owner
+                : highlight.kind === 'province'
+                ? provinces.owner
+                : regions.owner
         return outline(model.graph, (cell) => owner[cell] === highlight.id)
-    }, [highlight, politics, provinces, model])
+    }, [highlight, politics, provinces, regions, model])
 
     // What a settlement is called on the map: its library name, if it has one.
     const placeEntry = (settlement: Settlement) => places?.get(placeKey(settlement.cell, settlement.name))
