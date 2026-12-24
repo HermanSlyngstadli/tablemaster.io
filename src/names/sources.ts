@@ -45,6 +45,7 @@ import {
     orcishPlace,
     pacificPlace,
 } from '../placeSynthCorpora'
+import * as creatureCorpora from '../creatureSynthCorpora'
 import { bigramSet, buildTables, generateBatch, normalizeName } from '../nameSynthEngine'
 
 // ---------------------------------------------------------------------------
@@ -100,12 +101,33 @@ export const PLACES: Record<string, Source> = {
     american: { label: 'American', group: 'Real-world inspired', list: americanPlace },
 }
 
+/*
+ * Creatures in every style: the style's folklore creatures (or, for the
+ * fantasy races, invented ones), weighted three to one over the style's
+ * people names. The creature list alone is too small to give a full batch at
+ * full faithfulness; mixed half and half, the names sound like people.
+ */
+const CREATURE_WEIGHT = 3
+const creatureList = (style: string, people: string[]) => {
+    const creatures = (creatureCorpora as Record<string, string[]>)[`${style}Creature`] ?? []
+    return [...Array<string[]>(CREATURE_WEIGHT).fill(creatures).flat(), ...people]
+}
+
 export const CREATURES: Record<string, Source> = {
     monsters: { label: 'Monsters', group: 'Creatures', list: monster },
+    ...Object.fromEntries(
+        Object.entries(PEOPLE).map(([style, { label, group, list }]) => [
+            style,
+            { label, group, list: creatureList(style, list) },
+        ])
+    ),
     animals: { label: 'Animals (Norwegian)', group: 'Creatures', list: dyr },
 }
 
-export const CATEGORIES: Record<CategoryKey, { label: string; sources: Record<string, Source>; defaultSource: string }> = {
+export const CATEGORIES: Record<
+    CategoryKey,
+    { label: string; sources: Record<string, Source>; defaultSource: string }
+> = {
     people: { label: 'People', sources: PEOPLE, defaultSource: 'elven' },
     places: { label: 'Places', sources: PLACES, defaultSource: 'nordic' },
     creatures: { label: 'Creatures', sources: CREATURES, defaultSource: 'monsters' },
@@ -202,7 +224,10 @@ export const CHANNELS: Channel[] = [
     },
 ]
 
-export const DEFAULT_CHANNELS = Object.fromEntries(CHANNELS.map((c) => [c.key, c.defaultValue])) as Record<ChannelKey, number>
+export const DEFAULT_CHANNELS = Object.fromEntries(CHANNELS.map((c) => [c.key, c.defaultValue])) as Record<
+    ChannelKey,
+    number
+>
 
 // Lengths are relative to the chosen style: place names run much longer than
 // people's names, so fixed letter counts made "Short" places nearly
@@ -258,4 +283,3 @@ export const quickNames = (list: string[], count: number, avoid: string[] = []):
     }
     return names
 }
-

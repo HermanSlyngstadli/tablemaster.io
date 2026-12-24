@@ -714,8 +714,11 @@ const copyText = (text: string) => navigator.clipboard?.writeText(text).catch(()
 
 const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
 
+// "16 Elven people", "16 Japanese creatures", but "16 Monsters".
 const batchTitle = (kind: CategoryKey, style: Source, count: number) =>
-    kind === 'creatures' ? `${count} ${style.label}` : `${count} ${style.label} ${CATEGORIES[kind].label.toLowerCase()}`
+    style.group === 'Creatures'
+        ? `${count} ${style.label}`
+        : `${count} ${style.label} ${CATEGORIES[kind].label.toLowerCase()}`
 
 const channel = (key: ChannelKey) => CHANNELS.find((c) => c.key === key) ?? CHANNELS[0]
 
