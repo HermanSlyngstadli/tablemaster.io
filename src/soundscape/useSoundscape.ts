@@ -29,7 +29,17 @@ export const isTyping = (target: EventTarget | null) => {
  * effects with their number-key shortcuts. Shared by the Soundscape tool and
  * run mode. `settings` may change while playing; the mix follows it.
  */
-export const useSoundscape = (settings: SoundscapeSettings, { shortcuts = true } = {}) => {
+export const useSoundscape = (
+    settings: SoundscapeSettings,
+    // `effects` limits the number keys to the effects on offer (a scene's pick).
+    // `fade` crossfades to new settings over that many seconds; 0 follows them
+    // like a slider. It applies to the change it arrives with.
+    {
+        shortcuts = true,
+        effects = EFFECTS,
+        fade = 0,
+    }: { shortcuts?: boolean; effects?: Effect[]; fade?: number } = {}
+) => {
     const [volume, setVolume] = useState(0.8)
     const [status, setStatus] = useState<SoundStatus>({ kind: 'idle' })
     const [loadingKeys, setLoadingKeys] = useState<ElementKey[]>([])
@@ -42,11 +52,11 @@ export const useSoundscape = (settings: SoundscapeSettings, { shortcuts = true }
     // Bumped by Stop, so a start that was cancelled while loading doesn't
     // report itself as playing when its downloads finish.
     const generation = useRef(0)
-    const latest = useRef({ settings, volume })
-    latest.current = { settings, volume }
+    const latest = useRef({ settings, volume, fade })
+    latest.current = { settings, volume, fade }
 
     useEffect(() => () => engine.current?.dispose(), [])
-    useEffect(() => engine.current?.set(settings), [settings])
+    useEffect(() => engine.current?.set(settings, latest.current.fade), [settings])
     useEffect(() => engine.current?.setVolume(volume), [volume])
 
     const running = status.kind === 'playing'
@@ -161,7 +171,7 @@ export const useSoundscape = (settings: SoundscapeSettings, { shortcuts = true }
         if (!shortcuts) return
         const onKey = (e: KeyboardEvent) => {
             if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTyping(e.target)) return
-            const effect = EFFECTS.find((fx) => fx.shortcut === e.key)
+            const effect = effects.find((fx) => fx.shortcut === e.key)
             if (effect) {
                 e.preventDefault()
                 press(effect)
@@ -169,7 +179,7 @@ export const useSoundscape = (settings: SoundscapeSettings, { shortcuts = true }
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [press, shortcuts])
+    }, [press, shortcuts, effects])
 
     return {
         status,

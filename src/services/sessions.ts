@@ -5,19 +5,26 @@ type Tables = Database['public']['Tables']
 export type SessionRow = Tables['session']['Row']
 export type SceneRow = Tables['scene']['Row']
 export type SceneEntryRow = Tables['scene_entry']['Row']
+export type SceneAmbienceRow = Tables['scene_ambience']['Row']
 
-/** A scene with the library entries it uses, in order. */
-export type Scene = SceneRow & { entries: string[] }
+/**
+ * A scene with the library entries it uses and the ambiences it can play,
+ * each in order. The first ambience plays when the scene starts.
+ */
+export type Scene = SceneRow & { entries: string[]; ambiences: string[] }
 
 /** A session with its scenes in order. */
 export type Session = SessionRow & { scenes: Scene[] }
 
 export type SessionChanges = Partial<Pick<SessionRow, 'title' | 'scheduled_at' | 'notes'>>
-export type SceneChanges = Partial<Pick<SceneRow, 'title' | 'notes' | 'ambience_id' | 'position'>>
+export type SceneChanges = Partial<Pick<SceneRow, 'title' | 'notes' | 'effects' | 'position'>>
 
-const SESSION_SELECT = '*, scene(*, scene_entry(entry_id, position))'
+const SESSION_SELECT = '*, scene(*, scene_entry(entry_id, position), scene_ambience(entry_id, position))'
 
-type RawSession = SessionRow & { scene: (SceneRow & { scene_entry: Pick<SceneEntryRow, 'entry_id' | 'position'>[] })[] }
+type Link = { entry_id: string; position: number }
+type RawSession = SessionRow & { scene: (SceneRow & { scene_entry: Link[]; scene_ambience: Link[] })[] }
+
+const inOrder = (links: Link[]) => [...links].sort((a, b) => a.position - b.position).map((l) => l.entry_id)
 
 const toSession = (raw: RawSession): Session => {
     const { scene, ...session } = raw
@@ -25,9 +32,10 @@ const toSession = (raw: RawSession): Session => {
         ...session,
         scenes: [...scene]
             .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at))
-            .map(({ scene_entry, ...s }) => ({
+            .map(({ scene_entry, scene_ambience, ...s }) => ({
                 ...s,
-                entries: [...scene_entry].sort((a, b) => a.position - b.position).map((e) => e.entry_id),
+                entries: inOrder(scene_entry),
+                ambiences: inOrder(scene_ambience),
             })),
     }
 }
@@ -124,19 +132,42 @@ export const removeSceneEntry = async (sceneId: string, entryId: string) => {
     if (error) throw new Error(`Couldn't remove it from the scene: ${error.message}`)
 }
 
+export const addSceneAmbience = async (scene: SceneRow, entryId: string, position: number) => {
+    const { error } = await supabase
+        .from('scene_ambience')
+        .insert({ scene_id: scene.id, entry_id: entryId, campaign_id: scene.campaign_id, position })
+    if (error) throw new Error(`Couldn't add the ambience: ${error.message}`)
+}
+
+export const removeSceneAmbience = async (sceneId: string, entryId: string) => {
+    const { error } = await supabase.from('scene_ambience').delete().eq('scene_id', sceneId).eq('entry_id', entryId)
+    if (error) throw new Error(`Couldn't remove the ambience: ${error.message}`)
+}
+
+/** Writes the order of a scene's ambiences; the first plays when the scene starts. */
+export const reorderSceneAmbiences = async (sceneId: string, entryIds: string[]) => {
+    const results = await Promise.all(
+        entryIds.map((id, position) =>
+            supabase.from('scene_ambience').update({ position }).eq('scene_id', sceneId).eq('entry_id', id)
+        )
+    )
+    const failed = results.find((r) => r.error)
+    if (failed?.error) throw new Error(`Couldn't move the ambience: ${failed.error.message}`)
+}
+
 /** Where an entry is used: "Session 4, scene 2", for the library and key previews. */
 export const listUsage = async (entryId: string): Promise<{ label: string; to: string }[]> => {
     const [asEntry, asAmbience] = await Promise.all([
         supabase.from('scene_entry').select('scene(id, position, session_id)').eq('entry_id', entryId),
-        supabase.from('scene').select('id, position, session_id').eq('ambience_id', entryId),
+        supabase.from('scene_ambience').select('scene(id, position, session_id)').eq('entry_id', entryId),
     ])
     if (asEntry.error) throw new Error(asEntry.error.message)
     if (asAmbience.error) throw new Error(asAmbience.error.message)
     type Ref = { id: string; position: number; session_id: string }
-    const scenes = [
-        ...(asEntry.data as unknown as { scene: Ref | null }[]).flatMap((r) => (r.scene ? [r.scene] : [])),
-        ...(asAmbience.data as Ref[]),
-    ]
+    const scenes = [...asEntry.data, ...asAmbience.data].flatMap((r) => {
+        const scene = (r as unknown as { scene: Ref | null }).scene
+        return scene ? [scene] : []
+    })
     if (scenes.length === 0) return []
     const sessionIds = [...new Set(scenes.map((s) => s.session_id))]
     const { data, error } = await supabase

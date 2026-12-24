@@ -50,7 +50,7 @@ export const sessionGaps = (session: Session): Gap[] => {
         ]
     }
     return session.scenes.flatMap((scene, i) =>
-        scene.ambience_id
+        scene.ambiences.length > 0
             ? []
             : [
                   {

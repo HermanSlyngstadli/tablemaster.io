@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(12);
+SELECT plan(15);
 
 INSERT INTO auth.users (id, email) VALUES
     ('11111111-1111-1111-1111-111111111111', 'ada@example.test'),
@@ -39,22 +39,37 @@ SELECT throws_ok(
     '23514', NULL, 'A session keeps its number'
 );
 
-INSERT INTO public.scene (id, session_id, campaign_id, position, title, ambience_id) VALUES
-    ('aaaaaaaa-0000-0000-0000-0000000000c1', 'aaaaaaaa-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000001', 0, 'The inn', 'aaaaaaaa-0000-0000-0000-0000000000a1');
-SELECT is(
-    (SELECT ambience_id FROM public.scene WHERE title = 'The inn'),
-    'aaaaaaaa-0000-0000-0000-0000000000a1'::uuid,
-    'A scene can have an ambience from the library'
+INSERT INTO public.library_entry (id, campaign_id, category, name)
+VALUES ('aaaaaaaa-0000-0000-0000-0000000000a2', 'aaaaaaaa-0000-0000-0000-000000000001', 'A', 'Quiet harbour');
+INSERT INTO public.scene (id, session_id, campaign_id, position, title) VALUES
+    ('aaaaaaaa-0000-0000-0000-0000000000c1', 'aaaaaaaa-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000001', 0, 'The inn');
+INSERT INTO public.scene_ambience (scene_id, entry_id, campaign_id, position) VALUES
+    ('aaaaaaaa-0000-0000-0000-0000000000c1', 'aaaaaaaa-0000-0000-0000-0000000000a2', 'aaaaaaaa-0000-0000-0000-000000000001', 0),
+    ('aaaaaaaa-0000-0000-0000-0000000000c1', 'aaaaaaaa-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-000000000001', 1);
+SELECT results_eq(
+    $$ SELECT entry_id FROM public.scene_ambience ORDER BY position $$,
+    ARRAY['aaaaaaaa-0000-0000-0000-0000000000a2'::uuid, 'aaaaaaaa-0000-0000-0000-0000000000a1'::uuid],
+    'A scene can have several ambiences from the library, in order'
 );
 
 SELECT throws_ok(
-    $$ UPDATE public.scene SET ambience_id = 'aaaaaaaa-0000-0000-0000-0000000000e1' WHERE title = 'The inn' $$,
-    '23514', NULL, 'The ambience has to be an A entry'
+    $$ INSERT INTO public.scene_ambience (scene_id, entry_id, campaign_id)
+       VALUES ('aaaaaaaa-0000-0000-0000-0000000000c1', 'aaaaaaaa-0000-0000-0000-0000000000e1', 'aaaaaaaa-0000-0000-0000-000000000001') $$,
+    '23514', NULL, 'The ambiences have to be A entries'
 );
 
 SELECT throws_ok(
-    $$ UPDATE public.scene SET ambience_id = 'bbbbbbbb-0000-0000-0000-0000000000a1' WHERE title = 'The inn' $$,
-    '23514', NULL, 'The ambience has to come from the same campaign (another campaign''s entry is not found)'
+    $$ INSERT INTO public.scene_ambience (scene_id, entry_id, campaign_id)
+       VALUES ('aaaaaaaa-0000-0000-0000-0000000000c1', 'bbbbbbbb-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-000000000001') $$,
+    '23514', NULL, 'The ambiences have to come from the same campaign (another campaign''s entry is not found)'
+);
+
+SELECT is((SELECT effects FROM public.scene WHERE title = 'The inn'), NULL, 'A new scene offers all effects');
+UPDATE public.scene SET effects = ARRAY['wolf', 'thunderClap'] WHERE title = 'The inn';
+SELECT is((SELECT effects FROM public.scene WHERE title = 'The inn'), ARRAY['wolf', 'thunderClap'], 'A scene can pick its effects');
+SELECT throws_ok(
+    $$ UPDATE public.scene SET effects = ARRAY['not a key!'] WHERE title = 'The inn' $$,
+    '23514', NULL, 'Effects are plain keys'
 );
 
 INSERT INTO public.scene_entry (scene_id, entry_id, campaign_id)
@@ -69,10 +84,10 @@ SELECT throws_ok(
 
 -- Deleting from the library
 DELETE FROM public.library_entry WHERE name = 'Storm outside the inn';
-SELECT is(
-    (SELECT ambience_id FROM public.scene WHERE title = 'The inn'),
-    NULL,
-    'Deleting the ambience leaves the scene without one'
+SELECT results_eq(
+    $$ SELECT entry_id FROM public.scene_ambience $$,
+    ARRAY['aaaaaaaa-0000-0000-0000-0000000000a2'::uuid],
+    'Deleting an ambience takes it off the scene'
 );
 SELECT is((SELECT count(*)::int FROM public.scene WHERE title = 'The inn'), 1, '... and keeps the scene');
 
@@ -88,7 +103,8 @@ SELECT throws_ok(
 SELECT pg_temp.act_as('11111111-1111-1111-1111-111111111111');
 DELETE FROM public.session WHERE title = 'The drowned bell';
 SELECT is(
-    (SELECT count(*)::int FROM public.scene) + (SELECT count(*)::int FROM public.scene_entry),
+    (SELECT count(*)::int FROM public.scene) + (SELECT count(*)::int FROM public.scene_entry)
+        + (SELECT count(*)::int FROM public.scene_ambience),
     0,
     'Deleting a session deletes its scenes and their links'
 );

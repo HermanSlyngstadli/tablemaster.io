@@ -22,6 +22,9 @@ layers and drop the files in `public/sounds/`. Things worth knowing:
 - **`rate`:** the same recording at another speed can be its own layer
   (a slowed campfire is the bonfire roar; a sped-up river is the trickle).
 - **`local`:** sounds where you are (fire, crowd) aren't muffled by walls.
+- **Crossfades:** switching soundscapes (a scene pad, or another ambience in
+  run mode) fades over `SWITCH_FADE` (3 s); sliders follow straight away and
+  cut a fade short.
 - **`span`:** loop only part of a recording, for one that changes partway
   (rain easing off near the end).
 - **Lazy loading:** an element's files load the first time its slider goes

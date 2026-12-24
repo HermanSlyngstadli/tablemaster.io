@@ -108,9 +108,9 @@ export type Database = {
       }
       scene: {
         Row: {
-          ambience_id: string | null
           campaign_id: string
           created_at: string
+          effects: string[] | null
           id: string
           notes: string
           position: number
@@ -119,9 +119,9 @@ export type Database = {
           updated_at: string
         }
         Insert: {
-          ambience_id?: string | null
           campaign_id: string
           created_at?: string
+          effects?: string[] | null
           id?: string
           notes?: string
           position?: number
@@ -130,9 +130,9 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          ambience_id?: string | null
           campaign_id?: string
           created_at?: string
+          effects?: string[] | null
           id?: string
           notes?: string
           position?: number
@@ -142,17 +142,46 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "scene_ambience_fkey"
-            columns: ["ambience_id", "campaign_id"]
+            foreignKeyName: "scene_session_fkey"
+            columns: ["session_id", "campaign_id"]
+            isOneToOne: false
+            referencedRelation: "session"
+            referencedColumns: ["id", "campaign_id"]
+          },
+        ]
+      }
+      scene_ambience: {
+        Row: {
+          campaign_id: string
+          entry_id: string
+          position: number
+          scene_id: string
+        }
+        Insert: {
+          campaign_id: string
+          entry_id: string
+          position?: number
+          scene_id: string
+        }
+        Update: {
+          campaign_id?: string
+          entry_id?: string
+          position?: number
+          scene_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scene_ambience_entry_fkey"
+            columns: ["entry_id", "campaign_id"]
             isOneToOne: false
             referencedRelation: "library_entry"
             referencedColumns: ["id", "campaign_id"]
           },
           {
-            foreignKeyName: "scene_session_fkey"
-            columns: ["session_id", "campaign_id"]
+            foreignKeyName: "scene_ambience_scene_fkey"
+            columns: ["scene_id", "campaign_id"]
             isOneToOne: false
-            referencedRelation: "session"
+            referencedRelation: "scene"
             referencedColumns: ["id", "campaign_id"]
           },
         ]
@@ -363,6 +392,7 @@ export type Database = {
         Returns: number
       }
       owns_campaign: { Args: { target: string }; Returns: boolean }
+      owns_map_path: { Args: { object_name: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never
