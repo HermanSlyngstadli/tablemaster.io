@@ -161,7 +161,7 @@ export const CHANNELS: Channel[] = [
         min: 1,
         max: 3,
         step: 1,
-        defaultValue: 3,
+        defaultValue: 2,
         caption: 'How closely names follow the source. Lowered automatically if a style runs out of new names.',
     },
     {
@@ -179,7 +179,7 @@ export const CHANNELS: Channel[] = [
         min: 0,
         max: 1,
         step: 0.05,
-        defaultValue: 0,
+        defaultValue: 0.2,
         caption: 'Favours unusual letter combinations over common ones.',
     },
     {
@@ -206,7 +206,7 @@ export const CHANNELS: Channel[] = [
         min: 0,
         max: 0.9,
         step: 0.05,
-        defaultValue: 0,
+        defaultValue: 0.3,
         caption: 'Rejects names that sound too much like one specific source name.',
     },
     {
@@ -229,6 +229,11 @@ export const CHANNELS: Channel[] = [
     },
 ]
 
+// Defaults: middle faithfulness with some originality and rarity. Measured
+// over every style and kind, this fills a batch of 16 without falling back to
+// a looser order (full faithfulness fell back for 18 of 61 styles) and keeps
+// names further from any one source name. Originality above about 0.3 starts
+// emptying the shortest lists, such as Chinese.
 export const DEFAULT_CHANNELS = Object.fromEntries(CHANNELS.map((c) => [c.key, c.defaultValue])) as Record<
     ChannelKey,
     number
