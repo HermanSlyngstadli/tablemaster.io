@@ -224,7 +224,7 @@ export const CHANNELS: Channel[] = [
         min: 3,
         max: 14,
         step: 1,
-        defaultValue: 10,
+        defaultValue: 8,
         caption: 'Longest allowed name, in letters.',
     },
 ]
@@ -249,8 +249,6 @@ export const LENGTHS: Record<LengthKey, { label: string; from: number; to: numbe
     long: { label: 'Long', from: 0.6, to: 0.98 },
 }
 
-export const MEDIUM_LONGEST = 10
-
 export const lengthRange = (list: string[], preset: LengthKey) => {
     const lengths = list
         .map((n) => normalizeName(n).length)
@@ -258,11 +256,7 @@ export const lengthRange = (list: string[], preset: LengthKey) => {
         .sort((a, b) => a - b)
     const at = (q: number) => lengths[Math.min(lengths.length - 1, Math.floor(q * lengths.length))]
     const minLen = Math.max(3, at(LENGTHS[preset].from))
-    // Medium, the default, always runs to 10 letters: each style keeps its own
-    // shortest, and names end where the style's names end, so short styles
-    // (Chinese) stay short. Short and Long follow the style's own lengths.
-    const maxLen = preset === 'medium' ? MEDIUM_LONGEST : at(LENGTHS[preset].to)
-    return { minLen, maxLen: Math.max(minLen + 1, maxLen) }
+    return { minLen, maxLen: Math.max(minLen + 1, at(LENGTHS[preset].to)) }
 }
 
 /**
