@@ -27,6 +27,51 @@ import {
 } from './definitions'
 
 const TICK_MS = 200
+
+// iPhones route Web Audio like a ringtone: with the ringer switch on silent it
+// plays nothing, and no error says so. Asking for the media ("playback")
+// session makes it play like music. Safari 17+ has navigator.audioSession;
+// before that, a silent <audio> element playing alongside does the same.
+type AudioSessionNavigator = Navigator & { audioSession?: { type: string } }
+let mediaUnlock: HTMLAudioElement | null = null
+function playAsMedia() {
+    const session = (navigator as AudioSessionNavigator).audioSession
+    if (session) {
+        session.type = 'playback'
+        return
+    }
+    if (!mediaUnlock) {
+        mediaUnlock = new Audio(silentWav())
+        mediaUnlock.loop = true
+        mediaUnlock.setAttribute('playsinline', '')
+    }
+    // Only needed on iOS; a refusal elsewhere changes nothing.
+    mediaUnlock.play().catch(() => undefined)
+}
+function stopPlayingAsMedia() {
+    mediaUnlock?.pause()
+}
+/** Half a second of 8 kHz, 8-bit mono silence, as a data URI. */
+function silentWav() {
+    const samples = 4000
+    const bytes = new Uint8Array(44 + samples)
+    const view = new DataView(bytes.buffer)
+    const text = (at: number, t: string) => [...t].forEach((c, i) => (bytes[at + i] = c.charCodeAt(0)))
+    text(0, 'RIFF')
+    view.setUint32(4, 36 + samples, true)
+    text(8, 'WAVEfmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true) // PCM
+    view.setUint16(22, 1, true) // mono
+    view.setUint32(24, 8000, true)
+    view.setUint32(28, 8000, true)
+    view.setUint16(32, 1, true)
+    view.setUint16(34, 8, true)
+    text(36, 'data')
+    view.setUint32(40, samples, true)
+    bytes.fill(128, 44) // 8-bit silence is the midpoint
+    return 'data:audio/wav;base64,' + btoa(String.fromCharCode(...bytes))
+}
 const SMOOTH = 0.35 // seconds; time constant for slider changes
 const CONTEXT_SMOOTH = 0.7 // walking into a cave takes a moment
 // Switching to another soundscape (a scene pad, a scene's other ambience)
@@ -154,6 +199,10 @@ export class SoundscapeEngine {
     }
 
     async start(onProgress?: (loaded: number, total: number) => void) {
+        // All of this runs inside the tap on Play: phones only unlock audio
+        // during a user gesture, so nothing here may wait before it.
+        playAsMedia()
+        this.paused = false
         if (this.ctx) {
             await this.ctx.resume()
             return
@@ -162,6 +211,11 @@ export class SoundscapeEngine {
         // created here (from the Start button), not in the constructor.
         const ctx = new AudioContext()
         this.ctx = ctx
+        // Some phones create it suspended even inside the gesture.
+        void ctx.resume()
+        // iOS suspends ("interrupts") audio for calls, Siri or a locked screen.
+        // Pick up again on coming back, unless it was paused on purpose.
+        document.addEventListener('visibilitychange', this.onVisible)
         this.buildGraph(ctx)
 
         // Only what the current settings need; the rest loads on demand.
@@ -188,10 +242,23 @@ export class SoundscapeEngine {
     }
 
     async stop() {
+        this.paused = true
+        stopPlayingAsMedia()
         await this.ctx?.suspend()
     }
 
+    private paused = false
+    private onVisible = () => {
+        const ctx = this.ctx
+        if (document.visibilityState === 'visible' && ctx && !this.paused && ctx.state !== 'running') {
+            playAsMedia()
+            void ctx.resume()
+        }
+    }
+
     dispose() {
+        document.removeEventListener('visibilitychange', this.onVisible)
+        stopPlayingAsMedia()
         window.clearInterval(this.timer)
         this.manual.clear()
         this.sources.forEach((s) => s.stop())
