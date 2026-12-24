@@ -1,10 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import styled from 'styled-components'
-import { PageContainer } from '../components/PageContainer'
+import { Check, ChevronLeft, Layers, Lock, MoreHorizontal, RefreshCw, SlidersHorizontal, MapPin } from 'lucide-react'
 import { MapCanvas, PlaceNames, PlaceToName, placeKey } from '../components/mapgen/MapCanvas'
-import { DialsPanel } from '../components/mapgen/DialsPanel'
-import { MapSaveBox } from '../components/mapgen/MapSaveBox'
+import {
+    Display,
+    DisplayNotice,
+    Fader,
+    Kbd,
+    Pad,
+    RadioPads,
+    TextButton,
+    WellLabel,
+    isFieldKey,
+} from '../components/deck/Deck'
 import { Notice } from '../components/Notice'
 import { Button } from '../components/Button'
 import { PanelActions, SavesAs, ToolPanel } from '../components/ToolPanel'
@@ -13,50 +22,29 @@ import { keyAccessibleName, keyCode } from '../components/keys/keys'
 import { useAuth } from '../contexts/AuthContext'
 import { useCampaign } from '../contexts/CampaignContext'
 import { useLibrary } from '../contexts/LibraryContext'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { PLACES } from '../names/sources'
 import { defaultMapConfig, generateMap, MapConfig } from '../mapgen/generate'
-import { TEMPLATES } from '../mapgen/heightmap'
+import { TemplateName, TEMPLATES } from '../mapgen/heightmap'
 import { randomSeed } from '../mapgen/rng'
 import { defaultRenderOptions, RenderOptions } from '../mapgen/renderOptions'
 import { LibraryRow, nextKeyNumber, toKeyedEntry } from '../services/library'
 import { Json } from '../database-generated.types'
 
-// The map generator fills the work area exactly: the dial panel scrolls on
-// its own and the map takes whatever width is left, so the page never scrolls.
-// Phones stack them instead: the map on top, the settings scrolling below.
-const FixedPageContainer = styled(PageContainer)`
-    height: 100%;
-    overflow: hidden;
-
-    @media (max-width: 767px) {
-        flex-direction: column;
-    }
-`
-
-const MapArea = styled.div`
-    flex-grow: 1;
-    position: relative;
-    overflow: hidden;
-
-    @media (max-width: 767px) {
-        flex: 0 0 42%;
-        order: -1;
-    }
-`
-
-const Floating = styled.div`
-    position: absolute;
-    z-index: 2;
-    top: var(--tm-space-lg);
-    left: var(--tm-space-lg);
-    right: var(--tm-space-lg);
-    max-width: 520px;
-`
-
-/**
- * A settlement named in the library: its cell, the name the generator gave
- * it (so the name only sticks to the same settlement), and the L entry.
+/*
+ * The map generator as a deck (design boards 19 "a new draft", 22 "People
+ * step, land locked", 23 "Confirmed map", and phones 20 and 21).
+ *
+ * A new map is a draft made in two steps. Land: the coast, rivers and climate.
+ * Use this map locks the land and moves on to People: settlements, kingdoms
+ * and cultures, which can be redrawn without touching the coast. Use this map
+ * again confirms it; signed in, it becomes an M entry. A confirmed map's land
+ * and people stay as they are: only its places get kept and named.
  */
+
+// --- Data ---------------------------------------------------------------------
+
+/** A settlement named in the library: its cell, the generated name (so the name only sticks to the same settlement) and its L entry. */
 type PlaceRef = { cell: number; generated: string; entry: string }
 
 /** What a saved map keeps in its library entry: enough to draw it again exactly. */
@@ -77,8 +65,7 @@ const TIER_LABEL = { city: 'City', town: 'Town', village: 'Village' } as const
 
 const isMapEntry = (row: LibraryRow) => (row.data as { tool?: string } | null)?.tool === 'maps'
 
-// Saved settings over today's defaults, so a map saved before a new dial
-// existed still opens.
+// Saved settings over today's defaults, so a map saved before a new dial existed still opens.
 const readEntry = (row: LibraryRow) => {
     const data = row.data as Partial<MapEntryData>
     return {
@@ -88,16 +75,10 @@ const readEntry = (row: LibraryRow) => {
     }
 }
 
-const sameSettings = (row: LibraryRow, config: MapConfig, render: RenderOptions) => {
-    const saved = readEntry(row)
-    return (
-        JSON.stringify(saved.config) === JSON.stringify(config) &&
-        JSON.stringify(saved.render) === JSON.stringify(render)
-    )
-}
+const templateLabel = (t: TemplateName) => TEMPLATES.find((x) => x.value === t)?.label ?? t
 
 const describe = (config: MapConfig) => {
-    const template = TEMPLATES.find((t) => t.value === config.template)?.label ?? config.template
+    const template = templateLabel(config.template)
     return {
         description: `${template}, ${config.cellCount.toLocaleString('en')} cells, sea level ${config.seaLevel}. Seed ${
             config.seed
@@ -106,28 +87,609 @@ const describe = (config: MapConfig) => {
     }
 }
 
+type Step = 'land' | 'people'
+type Snapshot = { config: MapConfig; render: RenderOptions }
+
+type LandPreset = {
+    label: string
+    config: Pick<MapConfig, 'template' | 'seaLevel'>
+    render: Pick<RenderOptions, 'temperatureBias' | 'moistureBias' | 'riverDensity'>
+}
+type PeoplePreset = {
+    label: string
+    render: Pick<RenderOptions, 'settlementCount' | 'stateCount' | 'regionCount' | 'poiCount'>
+}
+
+// Sea levels are tuned per template: the archipelago template is mostly
+// water above 8, so its preset sits much lower than the others.
+const LAND_PRESETS: LandPreset[] = [
+    {
+        label: 'Island chain',
+        config: { template: 'archipelago', seaLevel: 6 },
+        render: { temperatureBias: 2, moistureBias: 10, riverDensity: 6 },
+    },
+    {
+        label: 'Frozen north',
+        config: { template: 'continents', seaLevel: 16 },
+        render: { temperatureBias: -13, moistureBias: 5, riverDensity: 8 },
+    },
+    {
+        label: 'Desert kingdom',
+        config: { template: 'pangea', seaLevel: 16 },
+        render: { temperatureBias: 12, moistureBias: -25, riverDensity: 3 },
+    },
+    {
+        label: 'Inland sea',
+        config: { template: 'pangea', seaLevel: 22 },
+        render: { temperatureBias: 3, moistureBias: 5, riverDensity: 10 },
+    },
+]
+
+const PEOPLE_PRESETS: PeoplePreset[] = [
+    { label: 'Busy coast', render: { settlementCount: 70, stateCount: 3, regionCount: 3, poiCount: 15 } },
+    { label: 'Sparse frontier', render: { settlementCount: 15, stateCount: 1, regionCount: 4, poiCount: 25 } },
+    { label: 'Warring kingdoms', render: { settlementCount: 45, stateCount: 8, regionCount: 5, poiCount: 15 } },
+]
+
+const matchesLand = (p: LandPreset, c: MapConfig, r: RenderOptions) =>
+    p.config.template === c.template &&
+    p.config.seaLevel === c.seaLevel &&
+    p.render.temperatureBias === r.temperatureBias &&
+    p.render.moistureBias === r.moistureBias &&
+    p.render.riverDensity === r.riverDensity
+
+const matchesPeople = (p: PeoplePreset, r: RenderOptions) =>
+    (Object.keys(p.render) as (keyof PeoplePreset['render'])[]).every((k) => p.render[k] === r[k])
+
+/** The switches in Layers, in the order the design lists them. */
+const LAYERS: { key: keyof RenderOptions; label: string }[] = [
+    { key: 'showCoastline', label: 'Coastline' },
+    { key: 'showRivers', label: 'Rivers' },
+    { key: 'showLakes', label: 'Lakes' },
+    { key: 'showBiomes', label: 'Biomes' },
+    { key: 'showRoads', label: 'Roads' },
+    { key: 'showSettlements', label: 'Settlements' },
+    { key: 'showStates', label: 'Kingdoms' },
+    { key: 'showRegions', label: 'Cultures' },
+    { key: 'showPois', label: 'Places of interest' },
+    { key: 'showCellBorders', label: 'Cell borders' },
+]
+
+const HISTORY = 20
+
+// --- Layout -------------------------------------------------------------------
+
+const PHONE = '(max-width: 767px)'
+
+const Deck = styled.div.attrs({ 'data-color-scheme': 'dark' })`
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--tm-deck-body);
+    color: var(--tm-on-plum);
+`
+
+const MapArea = styled.div`
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    background: #14233a;
+    /* The settlement card sits below the Layers button */
+    --map-card-top: 76px;
+
+    /* The display card wraps taller here */
+    @media (max-width: 1199px) {
+        --map-card-top: 168px;
+    }
+
+    @media ${PHONE} {
+        flex: 0 0 42%;
+        --map-card-top: 84px;
+    }
+`
+
+const Overlay = styled.div`
+    position: absolute;
+    z-index: 4;
+`
+
+const ScreenCard = styled(Display)`
+    position: absolute;
+    z-index: 4;
+    top: 14px;
+    left: 16px;
+    max-width: min(820px, calc(100% - 200px));
+    padding: 10px 12px 10px 16px;
+    gap: 6px;
+    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--tm-deck-display-edge);
+
+    @media ${PHONE} {
+        left: 8px;
+        right: 8px;
+        top: 8px;
+        max-width: none;
+    }
+`
+
+// A confirmed map's row holds only the title and ···, so it never wraps: the
+// menu opens from the button's right edge and would leave the screen if the
+// button dropped to the start of a line of its own.
+const ScreenRow = styled.div<{ $nowrap?: boolean }>`
+    display: flex;
+    align-items: center;
+    flex-wrap: ${(p) => (p.$nowrap ? 'nowrap' : 'wrap')};
+    gap: 8px 10px;
+`
+
+const ScreenTitle = styled.div`
+    flex: 1 1 160px;
+    min-width: 0;
+
+    h1 {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 0;
+        font: 700 18px / 1.2 var(--tm-font);
+        color: var(--tm-deck-selected);
+    }
+    /* A long map name is cut short, keeping its key in view */
+    h1 > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    p {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    p {
+        margin: 2px 0 0;
+        font-size: 14px;
+        color: var(--tm-on-plum-muted);
+    }
+`
+
+// The map's key beside its name (board 23), linking to its library entry.
+const KeyLink = styled(Link)`
+    flex: none;
+    font: 700 15px / 1.2 var(--tm-font);
+    color: var(--tm-deck-sky);
+    text-decoration: none;
+
+    &:hover {
+        text-decoration: underline;
+    }
+    &:focus-visible {
+        outline: 2px solid var(--tm-deck-sky);
+        outline-offset: 2px;
+        border-radius: 2px;
+    }
+`
+
+const Caption = styled.p`
+    margin: 0;
+    font-size: 14px;
+    color: var(--tm-on-plum-muted);
+`
+
+const ActionPad = styled(Pad)`
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 16px;
+    white-space: nowrap;
+`
+
+const IconPad = styled(Pad)`
+    width: 44px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+`
+
+const NameForm = styled.form`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+
+    input {
+        flex: 1 1 200px;
+        min-width: 0;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--tm-deck-well);
+        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--tm-deck-display-edge);
+        color: var(--tm-on-plum);
+        font: 500 16px / 1 var(--tm-font);
+    }
+    input:focus-visible {
+        outline: 2px solid var(--tm-key);
+    }
+`
+
+const TopRight = styled(Overlay)`
+    top: 14px;
+    right: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+
+    @media ${PHONE} {
+        display: none;
+    }
+`
+
+const Popover = styled.div`
+    width: 260px;
+    max-height: min(480px, calc(100vh - 260px));
+    overflow-y: auto;
+    padding: 6px 4px;
+    border-radius: 12px;
+    background: var(--tm-deck-display);
+    box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.9), 0 0 0 1px var(--tm-deck-display-edge);
+`
+
+const SwitchRow = styled.label`
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 8px;
+    font: 700 15px / 1.2 var(--tm-font);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--tm-deck-row-lit);
+    }
+    span {
+        flex: 1;
+    }
+    /* A switch: a track with a knob that slides over when it's on */
+    input {
+        appearance: none;
+        position: relative;
+        flex: none;
+        width: 40px;
+        height: 24px;
+        margin: 0;
+        border-radius: 12px;
+        background: var(--tm-deck-well);
+        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--tm-deck-display-edge);
+        cursor: pointer;
+        transition: background 0.15s;
+    }
+    input::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: var(--tm-on-plum-muted);
+        transition: transform 0.15s;
+    }
+    input:checked {
+        background: var(--tm-deck-selected);
+    }
+    input:checked::after {
+        background: var(--tm-deck-well);
+        transform: translateX(16px);
+    }
+    input:focus-visible {
+        outline: 2px solid var(--tm-key);
+        outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        input,
+        input::after {
+            transition: none;
+        }
+    }
+`
+
+// Lighter than the label beside it, on a lit pad as well as a dark one.
+const Muted = styled.span`
+    font-weight: 400;
+    opacity: 0.72;
+`
+
+const Hint = styled(Overlay)`
+    left: 16px;
+    bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 100px);
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--tm-deck-display);
+    box-shadow: 0 0 0 1px var(--tm-deck-display-edge);
+    font-size: 14px;
+    color: var(--tm-on-plum-muted);
+
+    @media ${PHONE} {
+        display: none;
+    }
+`
+
+// Opens rightward from the ··· button: the card sits in the map's top left,
+// so a short title leaves too little room to its left. On phones the button
+// is at the screen's right edge, so there it opens leftward.
+const Menu = styled(Popover)`
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: 240px;
+    z-index: 6;
+
+    @media ${PHONE} {
+        left: auto;
+        right: 0;
+    }
+
+    button {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--tm-on-plum);
+        font: 700 15px / 1.2 var(--tm-font);
+        text-align: left;
+        cursor: pointer;
+    }
+    button:hover {
+        background: var(--tm-deck-row-lit);
+    }
+    button:focus-visible {
+        outline: 2px solid var(--tm-key);
+    }
+`
+
+const Bottom = styled.section`
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 20px 32px;
+    padding: 14px 20px 18px;
+    background: linear-gradient(180deg, var(--tm-deck-body-top), var(--tm-deck-body));
+    box-shadow: inset 0 1px 0 var(--tm-deck-display-edge);
+    overflow-x: auto;
+
+    @media (max-width: 1199px) {
+        flex-wrap: wrap;
+    }
+`
+
+const Group = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+`
+
+const StepRow = styled.div`
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--tm-deck-well);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+`
+
+const StepPad = styled(Pad)`
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 16px;
+
+    @media ${PHONE} {
+        flex: 1;
+        justify-content: center;
+    }
+`
+
+const StepNumber = styled.span`
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+    font-size: 13px;
+`
+
+const PresetGrid = styled.div`
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 8px;
+    justify-content: start;
+
+    @media ${PHONE} {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+`
+
+const Shape = styled.div`
+    display: grid;
+    grid-template-columns: repeat(3, minmax(140px, 1fr));
+    gap: 4px 24px;
+
+    @media ${PHONE} {
+        grid-template-columns: minmax(0, 1fr);
+    }
+`
+
+const FineTuneButton = styled(Pad)`
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    margin-left: auto;
+    align-self: center;
+    white-space: nowrap;
+`
+
+const FineTune = styled(Popover)`
+    position: absolute;
+    right: 20px;
+    bottom: calc(100% + 8px);
+    width: 380px;
+    max-width: calc(100vw - 40px);
+    max-height: min(560px, calc(100vh - 320px));
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 6;
+
+    @media ${PHONE} {
+        position: static;
+        width: auto;
+        max-height: none;
+        box-shadow: 0 0 0 1px var(--tm-deck-display-edge);
+    }
+`
+
+const TemplateRow = styled.div`
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+`
+
+const SeedRow = styled.label`
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 700 15px / 1.2 var(--tm-font);
+
+    input {
+        flex: 1;
+        min-width: 0;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--tm-deck-well);
+        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--tm-deck-display-edge);
+        color: var(--tm-on-plum);
+        font: 500 16px / 1 var(--tm-font);
+        font-variant-numeric: tabular-nums;
+    }
+`
+
+// Phone: the settings sheet under the map.
+const Sheet = styled.section`
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 12px 16px;
+    background: linear-gradient(180deg, var(--tm-deck-body-top), var(--tm-deck-body));
+    box-shadow: inset 0 1px 0 var(--tm-deck-display-edge);
+`
+
+const Tabs = styled.div`
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--tm-deck-well);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+`
+
+// Always in reach at the foot of the sheet while the settings scroll.
+const StickyAction = styled(ActionPad)`
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    justify-content: center;
+    flex: none;
+`
+
+const PhoneLayers = styled.div`
+    display: flex;
+    flex-direction: column;
+`
+
+// --- Page ---------------------------------------------------------------------
+
 export const FantasyMap = () => {
+    const phone = useMediaQuery(PHONE)
     const [config, setConfig] = useState<MapConfig>(defaultMapConfig)
-    const [renderOptions, setRenderOptions] = useState<RenderOptions>(defaultRenderOptions)
+    const [renderOptions, setRenderOptions] = useState<RenderOptions>(() => ({
+        ...defaultRenderOptions,
+        peopleSeed: randomSeed(),
+    }))
+    const [step, setStep] = useState<Step>('land')
+    const [confirmed, setConfirmed] = useState(false)
+    const [history, setHistory] = useState<Snapshot[]>([])
+    const [layersOpen, setLayersOpen] = useState(false)
+    const [fineTuneOpen, setFineTuneOpen] = useState(false)
+    const [menuOpen, setMenuOpen] = useState(false)
+    const [phoneTab, setPhoneTab] = useState<'presets' | 'shape' | 'layers'>('shape')
+    // Naming the map as it's confirmed, or renaming it later.
+    const [mapName, setMapName] = useState<string | null>(null)
+    const [savingMap, setSavingMap] = useState(false)
+    const [mapError, setMapError] = useState<string | null>(null)
+    const [counts, setCounts] = useState({ total: 0, named: 0 })
     const [searchParams, setSearchParams] = useSearchParams()
     const library = useLibrary()
     const [entryId, setEntryId] = useState<string | null>(null)
     const [openError, setOpenError] = useState<string | null>(null)
     const { user } = useAuth()
     const { campaign } = useCampaign()
-    // Settlements named in the library. Kept with the map when it's saved.
+    const signedIn = !!user
+    // Settlements named in the library. Kept with the map.
     const [places, setPlaces] = useState<PlaceRef[]>([])
     const [announce, setAnnounce] = useState('')
+    const nameInput = useRef<HTMLInputElement>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
 
-    // Regenerating is just "run the pipeline again with a new config" — no
-    // hidden state to keep in sync, so any terrain dial can drive it
-    // directly. renderOptions is kept separate on purpose: those are
-    // cosmetic (coastline smoothing, layer toggles) and only need a redraw,
-    // not a terrain regeneration.
+    // The ··· menu closes on Escape (focus back on its button) or a click outside it.
+    useEffect(() => {
+        if (!menuOpen) return
+        const onPointer = (e: PointerEvent) => {
+            if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
+        }
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return
+            setMenuOpen(false)
+            menuRef.current?.querySelector('button')?.focus()
+        }
+        document.addEventListener('pointerdown', onPointer)
+        document.addEventListener('keydown', onKey)
+        return () => {
+            document.removeEventListener('pointerdown', onPointer)
+            document.removeEventListener('keydown', onKey)
+        }
+    }, [menuOpen])
+
+    // The land only regenerates when its dials change; people and layers only redraw.
     const model = useMemo(() => generateMap(config), [config])
 
     // /map/fantasy?open=M3 opens a saved map once the library has loaded.
-    // Only once per address: later library changes must not undo dial changes.
     const openCode = searchParams.get('open')?.toUpperCase() ?? null
     const appliedCode = useRef<string | null>(null)
     useEffect(() => {
@@ -140,6 +702,9 @@ export const FantasyMap = () => {
             setRenderOptions(saved.render)
             setPlaces(saved.places)
             setEntryId(row.id)
+            setConfirmed(true)
+            setStep('people')
+            setHistory([])
             setOpenError(null)
         } else {
             setOpenError(`There's no saved map ${openCode} in this campaign.`)
@@ -147,37 +712,132 @@ export const FantasyMap = () => {
     }, [openCode, library.loading, library.findByCode])
 
     const entry = entryId ? library.entries.find((e) => e.id === entryId) ?? null : null
-    const changed = entry ? !sameSettings(entry, config, renderOptions) : false
 
-    // Keep the address pointing at the open map, so a reload or a shared
-    // link brings it back.
+    // Opening the name field was a deliberate click, so move focus into it.
+    const namingMap = mapName !== null
+    useEffect(() => {
+        if (namingMap) nameInput.current?.focus()
+    }, [namingMap])
+
+    // --- Drafting -----------------------------------------------------------------
+
+    const remember = () => setHistory((h) => [{ config, render: renderOptions }, ...h].slice(0, HISTORY))
+
+    const generate = useCallback(() => {
+        setHistory((h) => [{ config, render: renderOptions }, ...h].slice(0, HISTORY))
+        if (step === 'land') setConfig((c) => ({ ...c, seed: randomSeed() }))
+        else setRenderOptions((r) => ({ ...r, peopleSeed: randomSeed() }))
+        setAnnounce(step === 'land' ? 'New land' : 'New settlements')
+    }, [config, renderOptions, step])
+
+    const previous = () => {
+        const [last, ...rest] = history
+        if (!last) return
+        setConfig(last.config)
+        setRenderOptions(last.render)
+        setHistory(rest)
+        setAnnounce('Previous map')
+    }
+
+    const setDial = <K extends keyof MapConfig>(key: K, value: MapConfig[K]) =>
+        setConfig((c) => ({ ...c, [key]: value }))
+    const setRender = <K extends keyof RenderOptions>(key: K, value: RenderOptions[K]) =>
+        setRenderOptions((r) => ({ ...r, [key]: value }))
+
+    const applyLand = (p: LandPreset) => {
+        remember()
+        setConfig((c) => ({ ...c, ...p.config }))
+        setRenderOptions((r) => ({ ...r, ...p.render }))
+    }
+    const applyPeople = (p: PeoplePreset) => {
+        remember()
+        setRenderOptions((r) => ({ ...r, ...p.render }))
+    }
+
+    // Space draws a new draft, except while typing or on a control.
+    const shortcut = useRef(generate)
+    shortcut.current = generate
+    useEffect(() => {
+        if (confirmed) return
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== ' ' || e.metaKey || e.ctrlKey || e.altKey || isFieldKey(e.target)) return
+            if ((e.target as HTMLElement | null)?.closest('button, a, summary, [role="dialog"], [role="slider"]'))
+                return
+            e.preventDefault()
+            shortcut.current()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [confirmed])
+
+    const confirmStep = () => {
+        if (step === 'land') {
+            setStep('people')
+            setAnnounce('Land locked. Now the people.')
+            return
+        }
+        if (signedIn) setMapName(entry?.name ?? 'New map')
+        else {
+            setConfirmed(true)
+            setAnnounce('Map confirmed')
+        }
+    }
+
+    // --- Saving -------------------------------------------------------------------
+
+    // Keep the address pointing at the open map, so a reload or a shared link brings it back.
     const showInAddress = (row: LibraryRow) => setSearchParams({ open: keyCode(toKeyedEntry(row)) }, { replace: true })
 
-    const saveNew = async (name: string) => {
-        const data: MapEntryData = { tool: 'maps', config, render: renderOptions, places }
-        const row = await library.add({ category: 'M', name, ...describe(config), data: data as unknown as Json })
-        setEntryId(row.id)
-        showInAddress(row)
+    const saveMap = async (e: React.FormEvent) => {
+        e.preventDefault()
+        const name = (mapName ?? '').trim().slice(0, 80)
+        if (!name) return
+        setSavingMap(true)
+        setMapError(null)
+        try {
+            if (entry && confirmed) {
+                // Renaming a confirmed map.
+                await library.update(entry.id, { name })
+                setAnnounce(`Renamed to ${name}`)
+            } else {
+                const data: MapEntryData = { tool: 'maps', config, render: renderOptions, places }
+                const row = await library.add({
+                    category: 'M',
+                    name,
+                    ...describe(config),
+                    data: data as unknown as Json,
+                })
+                setEntryId(row.id)
+                showInAddress(row)
+                setConfirmed(true)
+                setAnnounce(`Saved as ${keyAccessibleName(toKeyedEntry(row))}`)
+            }
+            setMapName(null)
+        } catch (err) {
+            setMapError(`Couldn't save the map: ${(err as Error).message}`)
+        } finally {
+            setSavingMap(false)
+        }
     }
 
-    const update = async () => {
-        if (!entry) return
-        const data: MapEntryData = { tool: 'maps', config, render: renderOptions, places }
-        // Only the generated summary changes; a description written by hand stays.
-        const generated = describe(readEntry(entry).config).description
-        const { description, tags } = describe(config)
-        await library.update(entry.id, {
-            data: data as unknown as Json,
-            ...(entry.description === generated || !entry.description ? { description } : {}),
-            tags: Array.from(new Set([...entry.tags.filter((t) => !TEMPLATES.some((x) => x.label === t)), ...tags])),
-        })
+    const newDraftFrom = (keepLand: boolean) => {
+        setMenuOpen(false)
+        setEntryId(null)
+        setPlaces([])
+        setConfirmed(false)
+        setHistory([])
+        setStep(keepLand ? 'people' : 'land')
+        if (!keepLand) {
+            setConfig({ ...defaultMapConfig, seed: randomSeed() })
+            setRenderOptions({ ...defaultRenderOptions, peopleSeed: randomSeed() })
+        }
+        setSearchParams({}, { replace: true })
+        setAnnounce(keepLand ? 'A new draft with the same land' : 'A new map')
     }
 
-    // --- Naming places --------------------------------------------------------
+    // --- Naming places --------------------------------------------------------------
 
-    // The names the map shows, straight from the library, so renaming L10 in
-    // the library renames it on the map. A deleted entry falls back to the
-    // generated name.
+    // The names the map shows, straight from the library, so renaming L10 there renames it here.
     const placeNames: PlaceNames = useMemo(() => {
         const names: PlaceNames = new Map()
         for (const ref of places) {
@@ -198,7 +858,6 @@ export const FantasyMap = () => {
         setChosen({ name: place.name, style: null })
         setNamingError(null)
         setNextNumber(null)
-        // With no campaign yet, the first save makes one and this is its L1.
         if (!campaign) setNextNumber(1)
         else nextKeyNumber(campaign.id, 'L').then(setNextNumber, () => setNextNumber(null))
     }
@@ -232,102 +891,574 @@ export const FantasyMap = () => {
                 { cell: naming.cell, generated: naming.name, entry: row.id },
             ]
             setPlaces(next)
-            // A saved map keeps the place at once; the dials are left as they are.
             if (entry) {
                 await library.update(entry.id, {
                     data: { ...(entry.data as object), places: next } as unknown as Json,
                 })
             }
-            setAnnounce(`Saved as ${keyAccessibleName(toKeyedEntry(row))}`)
+            setAnnounce(`Kept as ${keyAccessibleName(toKeyedEntry(row))}`)
             setNaming(null)
         } catch (err) {
-            setNamingError(`Couldn't save the place: ${(err as Error).message}`)
+            setNamingError(`Couldn't keep the place: ${(err as Error).message}`)
         } finally {
             setSavingPlace(false)
         }
     }
 
-    return (
-        <FixedPageContainer>
-            <DialsPanel
-                config={config}
-                onChange={setConfig}
-                onRandomizeSeed={() => setConfig((c) => ({ ...c, seed: randomSeed() }))}
-                // Resets the dials but keeps the current seed, so the user
-                // stays on the same map rather than losing it.
-                onReset={() => {
-                    setConfig((c) => ({ ...defaultMapConfig, seed: c.seed }))
-                    setRenderOptions(defaultRenderOptions)
-                }}
-                renderOptions={renderOptions}
-                onRenderOptionsChange={setRenderOptions}
-                saveSlot={<MapSaveBox entry={entry} changed={changed} onSaveNew={saveNew} onUpdate={update} />}
-            />
-            <MapArea>
-                <h1 className="ds-sr-only">Map generator</h1>
-                {openError && (
-                    <Floating>
-                        <Notice tone="error">{openError}</Notice>
-                    </Floating>
-                )}
-                <span className="ds-sr-only" role="status">
-                    {announce}
-                </span>
-                <MapCanvas
-                    model={model}
-                    renderOptions={renderOptions}
-                    places={placeNames}
-                    onNamePlace={user ? startNaming : undefined}
-                    namingHint="Sign in to name places and keep them in your library."
-                />
-                {naming && (
-                    <ToolPanel
-                        title="Name this place"
-                        eyebrow={`Map generator · ${TIER_LABEL[naming.tier]}`}
-                        onClose={() => setNaming(null)}
-                        fallbackFocus={() =>
-                            // The new key in the place's card, which replaced the button that opened this.
-                            document.querySelector<HTMLElement>('#map-marker-card a')
-                        }
-                        footer={
-                            <>
-                                {namingError && <Notice tone="error">{namingError}</Notice>}
-                                {!entry && (
-                                    <Notice tone="warning">
-                                        This map isn&apos;t saved. The place goes to your library now; save the map to
-                                        keep its name on it.
-                                    </Notice>
-                                )}
-                                <SavesAs
-                                    code={nextNumber ? `L${nextNumber}` : null}
-                                    name={chosen.name}
-                                    empty="Pick or type a name to save it as a location."
-                                />
-                                <PanelActions>
-                                    <Button
-                                        type="button"
-                                        onClick={savePlace}
-                                        disabled={!chosen.name.trim() || savingPlace}
-                                    >
-                                        {savingPlace ? 'Saving…' : 'Save to library'}
-                                    </Button>
-                                    <Button type="button" variant="ghost" onClick={() => setNaming(null)}>
-                                        Cancel
-                                    </Button>
-                                </PanelActions>
-                            </>
-                        }
+    const onSettlementCount = useCallback((c: { total: number; named: number }) => setCounts(c), [])
+
+    // --- Pieces ---------------------------------------------------------------------
+
+    const landPreset = LAND_PRESETS.find((p) => matchesLand(p, config, renderOptions))
+    const peoplePreset = PEOPLE_PRESETS.find((p) => matchesPeople(p, renderOptions))
+    const layersOn = LAYERS.filter((l) => renderOptions[l.key]).length
+    const layersLabel = layersOn === LAYERS.length ? 'All on' : `${layersOn} of ${LAYERS.length}`
+    const unnamed = Math.max(0, counts.total - counts.named)
+
+    const title = entry?.name ?? 'New map'
+    const subtitle = confirmed
+        ? entry
+            ? `${counts.named === 1 ? '1 place kept' : `${counts.named} places kept`}`
+            : 'Not saved: sign in to keep it in your library'
+        : step === 'land'
+        ? `Draft · seed ${config.seed} · ${landPreset?.label ?? templateLabel(config.template)}`
+        : 'Draft · land locked, people still changing'
+
+    const caption =
+        step === 'land'
+            ? 'Using it keeps the coast, rivers and land. You can still change settlements, names and borders.'
+            : 'Using it keeps the land and these settlements. You can still name every place.'
+
+    const layersList = (
+        <>
+            {LAYERS.map((l) => (
+                <SwitchRow key={l.key}>
+                    <span>{l.label}</span>
+                    <input
+                        type="checkbox"
+                        role="switch"
+                        checked={renderOptions[l.key] as boolean}
+                        onChange={(e) => setRender(l.key, e.target.checked as never)}
+                    />
+                </SwitchRow>
+            ))}
+        </>
+    )
+
+    const stepPads = (
+        <RadioPads<Step>
+            label="Step"
+            value={step}
+            options={['land', 'people']}
+            onChange={(s) => {
+                setStep(s)
+                setFineTuneOpen(false)
+            }}
+            container={StepRow}
+            renderPad={(s, { ref, ...props }) => (
+                <StepPad key={s} ref={ref} {...props}>
+                    <StepNumber aria-hidden>{s === 'land' ? 1 : 2}</StepNumber>
+                    {s === 'land' ? 'Land' : 'People'}
+                    {s === 'land' && step === 'people' && <Lock size={14} aria-label="locked" />}
+                </StepPad>
+            )}
+        />
+    )
+
+    const presetPads =
+        step === 'land' ? (
+            <PresetGrid role="group" aria-label="Presets">
+                {LAND_PRESETS.map((p) => (
+                    <Pad
+                        key={p.label}
+                        $lit={p === landPreset}
+                        aria-pressed={p === landPreset}
+                        onClick={() => applyLand(p)}
                     >
-                        <NamePicker
-                            key={`${naming.cell}:${naming.name}`}
-                            current={naming.name}
-                            initialStyle={PICKER_STYLE[naming.style] ?? naming.style}
-                            value={chosen.name}
-                            onChange={(name, style) => setChosen({ name, style })}
-                        />
-                    </ToolPanel>
+                        {p.label}
+                    </Pad>
+                ))}
+            </PresetGrid>
+        ) : (
+            <PresetGrid role="group" aria-label="Presets">
+                {PEOPLE_PRESETS.map((p) => (
+                    <Pad
+                        key={p.label}
+                        $lit={p === peoplePreset}
+                        aria-pressed={p === peoplePreset}
+                        onClick={() => applyPeople(p)}
+                    >
+                        {p.label}
+                    </Pad>
+                ))}
+            </PresetGrid>
+        )
+
+    const shapeFaders =
+        step === 'land' ? (
+            <>
+                <Fader
+                    id="map-sea"
+                    label="Sea level"
+                    from="Land"
+                    to="Islands"
+                    min={0}
+                    max={60}
+                    step={1}
+                    value={config.seaLevel}
+                    onChange={(v) => setDial('seaLevel', v)}
+                />
+                <Fader
+                    id="map-temperature"
+                    label="Temperature"
+                    from="Frozen"
+                    to="Scorching"
+                    min={-15}
+                    max={15}
+                    step={1}
+                    value={renderOptions.temperatureBias}
+                    onChange={(v) => setRender('temperatureBias', v)}
+                />
+                <Fader
+                    id="map-rivers"
+                    label="Rivers"
+                    from="Dry"
+                    to="Many"
+                    min={1}
+                    max={30}
+                    step={1}
+                    value={renderOptions.riverDensity}
+                    onChange={(v) => setRender('riverDensity', v)}
+                />
+            </>
+        ) : (
+            <>
+                <Fader
+                    id="map-settlements"
+                    label="Settlements"
+                    from="Few"
+                    to="Crowded"
+                    min={5}
+                    max={150}
+                    step={1}
+                    value={renderOptions.settlementCount}
+                    onChange={(v) => setRender('settlementCount', v)}
+                />
+                <Fader
+                    id="map-kingdoms"
+                    label="Kingdoms"
+                    from="One realm"
+                    to="Many"
+                    min={1}
+                    max={12}
+                    step={1}
+                    value={renderOptions.stateCount}
+                    onChange={(v) => setRender('stateCount', v)}
+                />
+                <Fader
+                    id="map-cultures"
+                    label="Cultures"
+                    from="One people"
+                    to="Many"
+                    min={1}
+                    max={12}
+                    step={1}
+                    value={renderOptions.regionCount}
+                    onChange={(v) => setRender('regionCount', v)}
+                />
+            </>
+        )
+
+    const fineTuneCount = step === 'land' ? 6 : 1
+    const fineTune =
+        step === 'land' ? (
+            <>
+                <WellLabel id="ft-shape">Shape of the land</WellLabel>
+                <RadioPads<TemplateName>
+                    label="Shape of the land"
+                    value={config.template}
+                    options={TEMPLATES.map((t) => t.value)}
+                    onChange={(t) => setDial('template', t)}
+                    container={TemplateRow}
+                    renderPad={(t, { ref, ...props }) => (
+                        <Pad key={t} ref={ref} {...props}>
+                            {templateLabel(t)}
+                        </Pad>
+                    )}
+                />
+                <Fader
+                    id="map-moisture"
+                    label="Moisture"
+                    from="Desert"
+                    to="Rainforest"
+                    min={-30}
+                    max={30}
+                    step={1}
+                    value={renderOptions.moistureBias}
+                    onChange={(v) => setRender('moistureBias', v)}
+                />
+                <Fader
+                    id="map-smoothing"
+                    label="Coastline"
+                    from="Jagged"
+                    to="Smooth"
+                    min={0}
+                    max={3}
+                    step={1}
+                    value={renderOptions.coastlineSmoothing}
+                    onChange={(v) => setRender('coastlineSmoothing', v)}
+                />
+                <Fader
+                    id="map-cells"
+                    label="Detail"
+                    caption="More cells draw finer coasts but take longer."
+                    from="Coarse"
+                    to="Fine"
+                    min={500}
+                    max={50000}
+                    step={500}
+                    value={config.cellCount}
+                    onChange={(v) => setDial('cellCount', v)}
+                />
+                <Fader
+                    id="map-relax"
+                    label="Evenness"
+                    caption="Relaxation passes make the cells more even."
+                    from="Rough"
+                    to="Even"
+                    min={0}
+                    max={6}
+                    step={1}
+                    value={config.relaxIterations}
+                    onChange={(v) => setDial('relaxIterations', v)}
+                />
+                <SeedRow>
+                    Seed
+                    <input
+                        inputMode="numeric"
+                        value={config.seed}
+                        onChange={(e) => {
+                            const seed = Number(e.target.value.replace(/\D/g, ''))
+                            if (Number.isFinite(seed)) setDial('seed', seed)
+                        }}
+                    />
+                </SeedRow>
+                <TextButton
+                    onClick={() => {
+                        setConfig((c) => ({ ...defaultMapConfig, seed: c.seed }))
+                        setRenderOptions((r) => ({ ...defaultRenderOptions, peopleSeed: r.peopleSeed }))
+                    }}
+                    style={{ alignSelf: 'flex-start' }}
+                >
+                    Reset the dials
+                </TextButton>
+            </>
+        ) : (
+            <Fader
+                id="map-pois"
+                label="Places of interest"
+                caption="Dungeons, ruins, shrines, camps and landmarks."
+                from="Few"
+                to="Many"
+                min={1}
+                max={40}
+                step={1}
+                value={renderOptions.poiCount}
+                onChange={(v) => setRender('poiCount', v)}
+            />
+        )
+
+    const nameForm = mapName !== null && (
+        <NameForm onSubmit={saveMap}>
+            <input
+                ref={nameInput}
+                aria-label="Name for this map"
+                value={mapName}
+                maxLength={80}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setMapName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && setMapName(null)}
+            />
+            <Pad $lit disabled={!mapName.trim() || savingMap} onClick={() => nameInput.current?.form?.requestSubmit()}>
+                {savingMap ? 'Saving…' : confirmed ? 'Rename' : 'Save map'}
+            </Pad>
+            <TextButton onClick={() => setMapName(null)}>Cancel</TextButton>
+        </NameForm>
+    )
+
+    const draftButtons = (
+        <>
+            <ActionPad onClick={previous} disabled={history.length === 0} aria-label="Previous map">
+                <ChevronLeft size={18} aria-hidden />
+                {!phone && 'Previous'}
+            </ActionPad>
+            <ActionPad onClick={generate} aria-keyshortcuts="Space">
+                <RefreshCw size={16} aria-hidden />
+                {!phone && (step === 'land' ? 'Generate' : 'New settlements')}
+                {phone && <span className="ds-sr-only">{step === 'land' ? 'Generate' : 'New settlements'}</span>}
+                {!phone && <Kbd aria-hidden>Space</Kbd>}
+            </ActionPad>
+            {!phone && (
+                <ActionPad $lit onClick={confirmStep}>
+                    <Check size={18} aria-hidden />
+                    Use this map
+                </ActionPad>
+            )}
+        </>
+    )
+
+    const confirmedButtons = (
+        <div ref={menuRef} style={{ position: 'relative' }}>
+            <IconPad
+                aria-label="More for this map"
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                onClick={() => setMenuOpen((v) => !v)}
+            >
+                <MoreHorizontal size={18} aria-hidden />
+            </IconPad>
+            {menuOpen && (
+                <Menu role="menu">
+                    {entry && (
+                        <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                                setMenuOpen(false)
+                                setMapName(entry.name)
+                            }}
+                        >
+                            Rename
+                        </button>
+                    )}
+                    <button type="button" role="menuitem" onClick={() => newDraftFrom(true)}>
+                        New draft with this land
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => newDraftFrom(false)}>
+                        Start a new map
+                    </button>
+                </Menu>
+            )}
+        </div>
+    )
+
+    const screen = (
+        <ScreenCard>
+            <ScreenRow $nowrap={confirmed && mapName === null}>
+                <ScreenTitle>
+                    <h1>
+                        <span title={title}>{title}</span>
+                        {confirmed && entry && (
+                            <KeyLink
+                                to={toKeyedEntry(entry).to}
+                                aria-label={`${keyAccessibleName(toKeyedEntry(entry))}, open in the library`}
+                            >
+                                {keyCode(toKeyedEntry(entry))}
+                            </KeyLink>
+                        )}
+                    </h1>
+                    <p>{subtitle}</p>
+                </ScreenTitle>
+                {mapName === null && (confirmed ? confirmedButtons : draftButtons)}
+            </ScreenRow>
+            {nameForm}
+            {!confirmed && mapName === null && !phone && <Caption>{caption}</Caption>}
+            {mapError && (
+                <DisplayNotice $tone="error" role="alert" style={{ margin: 0 }}>
+                    <div>{mapError}</div>
+                </DisplayNotice>
+            )}
+            {openError && (
+                <DisplayNotice $tone="error" style={{ margin: 0 }}>
+                    <div>{openError}</div>
+                </DisplayNotice>
+            )}
+        </ScreenCard>
+    )
+
+    const namingPanel = naming && (
+        <ToolPanel
+            title="Keep this place"
+            eyebrow={`Map · ${TIER_LABEL[naming.tier]}`}
+            onClose={() => setNaming(null)}
+            fallbackFocus={() => document.querySelector<HTMLElement>('#map-marker-card a')}
+            footer={
+                <>
+                    {namingError && <Notice tone="error">{namingError}</Notice>}
+                    <SavesAs
+                        code={nextNumber ? `L${nextNumber}` : null}
+                        name={chosen.name}
+                        empty="Pick or type a name to keep it as a location."
+                    />
+                    <PanelActions>
+                        <Button type="button" onClick={savePlace} disabled={!chosen.name.trim() || savingPlace}>
+                            {savingPlace ? 'Keeping…' : 'Keep this place'}
+                        </Button>
+                        <Button type="button" variant="ghost" onClick={() => setNaming(null)}>
+                            Cancel
+                        </Button>
+                    </PanelActions>
+                </>
+            }
+        >
+            <NamePicker
+                key={`${naming.cell}:${naming.name}`}
+                current={naming.name}
+                initialStyle={PICKER_STYLE[naming.style] ?? naming.style}
+                value={chosen.name}
+                onChange={(name, style) => setChosen({ name, style })}
+            />
+        </ToolPanel>
+    )
+
+    const canvas = (
+        <MapCanvas
+            model={model}
+            renderOptions={renderOptions}
+            places={placeNames}
+            onNamePlace={confirmed && signedIn && entry ? startNaming : undefined}
+            namingHint={
+                !confirmed
+                    ? 'Use this map first, then keep and name its places.'
+                    : 'Sign in to keep places and name them in your library.'
+            }
+            zoomButtons={!phone}
+            onSettlementCount={onSettlementCount}
+        />
+    )
+
+    return (
+        <Deck>
+            <span className="ds-sr-only" role="status">
+                {announce}
+            </span>
+            <MapArea>
+                {canvas}
+                {screen}
+                <TopRight>
+                    <ActionPad
+                        $lit={layersOpen}
+                        aria-expanded={layersOpen}
+                        aria-controls="map-layers"
+                        onClick={() => setLayersOpen((v) => !v)}
+                    >
+                        <Layers size={16} aria-hidden />
+                        Layers <Muted>{layersLabel}</Muted>
+                    </ActionPad>
+                    {layersOpen && (
+                        <Popover id="map-layers" role="group" aria-label="Layers">
+                            {layersList}
+                        </Popover>
+                    )}
+                </TopRight>
+                {confirmed && counts.total > 0 && (
+                    <Hint>
+                        <MapPin size={16} aria-hidden />
+                        {signedIn && entry
+                            ? `Click any settlement to keep it or name it. ${
+                                  unnamed === 1 ? '1 is' : `${unnamed} are`
+                              } still unnamed.`
+                            : 'Sign in to save this map and keep its places.'}
+                    </Hint>
                 )}
+                {namingPanel}
             </MapArea>
-        </FixedPageContainer>
+
+            {!confirmed && !phone && (
+                <Bottom aria-label="Map settings">
+                    <Group>
+                        <WellLabel as="span" aria-hidden>
+                            Step
+                        </WellLabel>
+                        {stepPads}
+                    </Group>
+                    <Group>
+                        <WellLabel as="span" aria-hidden>
+                            Presets
+                        </WellLabel>
+                        {presetPads}
+                    </Group>
+                    <Group style={{ flex: '1 1 520px' }}>
+                        <WellLabel as="span" aria-hidden>
+                            Shape
+                        </WellLabel>
+                        <Shape>{shapeFaders}</Shape>
+                    </Group>
+                    <FineTuneButton
+                        $lit={fineTuneOpen}
+                        aria-expanded={fineTuneOpen}
+                        aria-controls="map-fine-tune"
+                        onClick={() => setFineTuneOpen((v) => !v)}
+                    >
+                        <SlidersHorizontal size={16} aria-hidden />
+                        Fine-tune <Muted>{fineTuneCount} more</Muted>
+                    </FineTuneButton>
+                    {fineTuneOpen && (
+                        <FineTune id="map-fine-tune" role="group" aria-label="Fine-tune">
+                            {fineTune}
+                        </FineTune>
+                    )}
+                </Bottom>
+            )}
+
+            {phone && (
+                <Sheet aria-label="Map settings">
+                    {confirmed ? (
+                        <>
+                            <Caption>
+                                {signedIn && entry
+                                    ? `Tap any settlement to keep it or name it. ${
+                                          unnamed === 1 ? '1 is' : `${unnamed} are`
+                                      } still unnamed.`
+                                    : 'Sign in to save this map and keep its places.'}
+                            </Caption>
+                            <WellLabel>Layers</WellLabel>
+                            <PhoneLayers>{layersList}</PhoneLayers>
+                        </>
+                    ) : (
+                        <>
+                            {stepPads}
+                            <Tabs role="tablist" aria-label="Map settings">
+                                {(['presets', 'shape', 'layers'] as const).map((t) => (
+                                    <Pad
+                                        key={t}
+                                        role="tab"
+                                        id={`map-tab-${t}`}
+                                        aria-selected={phoneTab === t}
+                                        aria-controls={`map-panel-${t}`}
+                                        $lit={phoneTab === t}
+                                        onClick={() => setPhoneTab(t)}
+                                    >
+                                        {t === 'presets' ? 'Presets' : t === 'shape' ? 'Shape' : 'Layers'}
+                                    </Pad>
+                                ))}
+                            </Tabs>
+                            <div role="tabpanel" id={`map-panel-${phoneTab}`} aria-labelledby={`map-tab-${phoneTab}`}>
+                                {phoneTab === 'presets' && presetPads}
+                                {phoneTab === 'shape' && (
+                                    <Shape>
+                                        {shapeFaders}
+                                        <Pad
+                                            $lit={fineTuneOpen}
+                                            aria-expanded={fineTuneOpen}
+                                            onClick={() => setFineTuneOpen((v) => !v)}
+                                        >
+                                            Fine-tune · {fineTuneCount} more
+                                        </Pad>
+                                        {fineTuneOpen && <FineTune>{fineTune}</FineTune>}
+                                    </Shape>
+                                )}
+                                {phoneTab === 'layers' && <PhoneLayers>{layersList}</PhoneLayers>}
+                            </div>
+                            <Caption>{caption}</Caption>
+                            <StickyAction $lit onClick={confirmStep}>
+                                <Check size={18} aria-hidden />
+                                Use this map
+                            </StickyAction>
+                        </>
+                    )}
+                </Sheet>
+            )}
+        </Deck>
     )
 }

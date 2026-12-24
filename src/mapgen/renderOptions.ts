@@ -25,6 +25,11 @@ export interface RenderOptions {
     showPois: boolean // dungeons, ruins, shrines, camps, landmarks
     poiCount: number
     showRoads: boolean // connects cities/towns via cost-weighted paths over terrain
+    // Seeds the people on the map (settlements, kingdoms, cultures, places of
+    // interest) apart from the land, so the People step can draw new ones
+    // while the coast stays put. Left out, the land's seed is used, which is
+    // how maps saved before the People step still draw the same.
+    peopleSeed?: number
 }
 
 export const defaultRenderOptions: RenderOptions = {
