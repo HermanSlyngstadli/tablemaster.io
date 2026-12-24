@@ -29,6 +29,9 @@ import {
 const TICK_MS = 200
 const SMOOTH = 0.35 // seconds; time constant for slider changes
 const CONTEXT_SMOOTH = 0.7 // walking into a cave takes a moment
+// Switching to another soundscape (a scene pad, a scene's other ambience)
+// crossfades over this many seconds, instead of following like a slider.
+export const SWITCH_FADE = 3
 
 // Every looping layer is levelled to this loudness before its curve applies,
 // so curves describe the mix rather than how loud each recording happened to
@@ -123,6 +126,9 @@ export class SoundscapeEngine {
     private volume = 0.8
     private drift = Object.fromEntries(ELEMENT_KEYS.map((k) => [k, 0])) as Record<ElementKey, number>
     private nextStrike = Infinity
+    // A crossfade in progress: until when, and its time constant. Every mix
+    // update until then glides at least this slowly, the tick's included.
+    private fade = { until: 0, smooth: 0 }
     private timer: number | undefined
     private onsetCache = new Map<string, number[]>()
     // Effects fired by hand that are still sounding, by effect key, so a lit
@@ -193,10 +199,14 @@ export class SoundscapeEngine {
         this.ctx = null
     }
 
-    set(settings: SoundscapeSettings) {
+    /** Follows new settings; `fade` (seconds) crossfades to them instead. */
+    set(settings: SoundscapeSettings, fade = 0) {
         const prev = this.settings
         this.settings = settings
         if (!this.ctx) return
+        // Three time constants get within 5% of the new mix. A change without
+        // a fade (a slider) takes over from one in progress.
+        this.fade = fade > 0 ? { until: this.ctx.currentTime + fade, smooth: fade / 3 } : { until: 0, smooth: 0 }
         // Turning thunder up shouldn't mean waiting out the old (long) gap.
         if (settings.thunder > prev.thunder + 0.05) {
             this.nextStrike = Math.min(this.nextStrike, this.ctx.currentTime + 1.5 + Math.random() * 3)
@@ -410,10 +420,12 @@ export class SoundscapeEngine {
         return v <= 0 ? 0 : clamp(v + this.drift[key], 0.01, 1)
     }
 
-    private applyAll(smooth: number) {
+    private applyAll(requested: number) {
         const ctx = this.ctx
         if (!ctx) return
         const now = ctx.currentTime
+        const fading = now < this.fade.until
+        const smooth = fading ? Math.max(requested, this.fade.smooth) : requested
         const where = this.settings.context
         const c = CONTEXTS[where]
         const n = this.nodes
@@ -427,7 +439,7 @@ export class SoundscapeEngine {
         }
         for (const [file, gain] of this.ambience) {
             const target = c.ambience?.find((a) => a.file === file)?.gain ?? 0
-            gain.gain.setTargetAtTime(target, now, CONTEXT_SMOOTH)
+            gain.gain.setTargetAtTime(target, now, fading ? Math.max(CONTEXT_SMOOTH, this.fade.smooth) : CONTEXT_SMOOTH)
         }
 
         n.outdoor.gain.setTargetAtTime(c.outdoorGain, now, smooth)

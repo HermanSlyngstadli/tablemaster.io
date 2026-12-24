@@ -22,6 +22,9 @@ layers and drop the files in `public/sounds/`. Things worth knowing:
 - **`rate`:** the same recording at another speed can be its own layer
   (a slowed campfire is the bonfire roar; a sped-up river is the trickle).
 - **`local`:** sounds where you are (fire, crowd) aren't muffled by walls.
+- **Crossfades:** switching soundscapes (a scene pad, or another ambience in
+  run mode) fades over `SWITCH_FADE` (3 s); sliders follow straight away and
+  cut a fade short.
 - **`span`:** loop only part of a recording, for one that changes partway
   (rain easing off near the end).
 - **Lazy loading:** an element's files load the first time its slider goes
@@ -33,11 +36,13 @@ User-saved scenes live in `localStorage` (`soundscape-scenes`).
 ## Sounds: all CC0
 
 Every sound comes from Freesound under CC0 1.0 (public domain), so the set can
-be shared and shipped freely. `CREDITS.md` lists the source and recordist of
-each file. `public/sounds/` is still git-ignored: run
-`scripts/fetch-poc-sounds.sh` to download the files (add `--force` to replace
-ones already there). When adding a sound, pick a CC0 recording, add it to the
-script and to `CREDITS.md`.
+be shared and shipped freely, and the files are committed in `public/sounds/`.
+`CREDITS.md` lists the source and recordist of each file. Long loops are cut to
+their first two minutes (about 54 MB for the whole set): the engine decodes a
+whole file, so a ten-minute loop costs players download and memory for nothing.
+`scripts/fetch-poc-sounds.sh --force` rebuilds the set from Freesound, trims
+included. When adding a sound, pick a CC0 recording, add it to the script and to
+`CREDITS.md`, and commit the file.
 
 Most recordings aren't cut as seamless loops, so a faint seam can be heard
 where a loop wraps around.

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import styled from 'styled-components'
 import { Textfield } from '@digdir/designsystemet-react'
-import { ArrowDown, ArrowUp, Play, Plus, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronsLeft, Play, Plus, Trash2, X } from 'lucide-react'
 import { Button, ButtonLink } from '../components/Button'
 import { Notice } from '../components/Notice'
 import { Panel, PanelHeader } from '../components/Panel'
@@ -16,13 +16,17 @@ import { useAuth } from '../contexts/AuthContext'
 import { useCampaign } from '../contexts/CampaignContext'
 import { useLibrary } from '../contexts/LibraryContext'
 import { LibraryRow, toKeyedEntry } from '../services/library'
+import { EFFECTS } from '../soundscape/definitions'
 import {
+    addSceneAmbience,
     addSceneEntry,
     createScene,
     deleteScene,
     deleteSession,
     getSession,
+    removeSceneAmbience,
     removeSceneEntry,
+    reorderSceneAmbiences,
     reorderScenes,
     Scene,
     sceneTitle,
@@ -34,8 +38,10 @@ import {
 
 /*
  * Preparing a session: its details, then its scenes in order. Each scene has
- * a title, notes, one ambience and the library entries it uses. Fields save
- * when you leave them; ambiences and entries are picked in a tool panel.
+ * a title, notes, the ambiences it can play (the first plays when the scene
+ * starts), the sound effects it offers and the library entries it uses.
+ * Fields save when you leave them; ambiences and entries are picked in a
+ * tool panel.
  */
 
 const Stack = styled.div`
@@ -188,6 +194,65 @@ const AddScene = styled(Slot)`
     min-height: 56px;
 `
 
+const EffectGroups = styled.fieldset`
+    margin: 0;
+    padding: 0;
+    border: none;
+
+    legend {
+        padding: 0;
+    }
+`
+const EffectGroup = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tm-space-sm);
+    margin-bottom: var(--tm-space-sm);
+
+    > span {
+        min-width: 5.5em;
+        color: var(--tm-ink-muted);
+        font: var(--tm-type-ui);
+    }
+`
+const EffectToggle = styled.label`
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tm-space-xs, 6px);
+    min-height: 40px;
+    padding: 0 var(--tm-space-md);
+    border: 1px solid var(--tm-hairline-strong);
+    border-radius: var(--tm-radius-control);
+    color: var(--tm-ink-muted);
+    font: var(--tm-type-ui);
+    cursor: pointer;
+
+    &:has(input:checked) {
+        border-color: var(--tm-ink);
+        color: var(--tm-ink);
+        background: var(--tm-surface-hover);
+    }
+
+    &:has(input:focus-visible) {
+        outline: 2px solid var(--tm-ink);
+        outline-offset: 2px;
+    }
+
+    input {
+        margin: 0;
+        accent-color: var(--tm-ink);
+    }
+
+    @media (max-width: 1279px) {
+        min-height: 44px;
+    }
+`
+const FirstTag = styled.span`
+    color: var(--tm-ink-muted);
+    font: var(--tm-type-ui);
+    margin-inline: var(--tm-space-xs, 6px);
+`
 const Muted = styled.p`
     margin: 0;
     color: var(--tm-ink-muted);
@@ -240,8 +305,10 @@ type SceneCardProps = {
     count: number
     entriesById: Map<string, LibraryRow>
     onSave: (changes: { title?: string; notes?: string }) => Promise<void>
-    onPickAmbience: () => void
-    onClearAmbience: () => void
+    onAddAmbiences: () => void
+    onRemoveAmbience: (entryId: string) => void
+    onPlayFirst: (entryId: string) => void
+    onSetEffects: (effects: string[] | null) => void
     onAddEntries: () => void
     onRemoveEntry: (entryId: string) => void
     onMove: (by: -1 | 1) => void
@@ -254,8 +321,10 @@ const SceneCard = ({
     count,
     entriesById,
     onSave,
-    onPickAmbience,
-    onClearAmbience,
+    onAddAmbiences,
+    onRemoveAmbience,
+    onPlayFirst,
+    onSetEffects,
     onAddEntries,
     onRemoveEntry,
     onMove,
@@ -263,7 +332,20 @@ const SceneCard = ({
 }: SceneCardProps) => {
     const title = useDraft(scene.title, (v) => onSave({ title: v }))
     const notes = useDraft(scene.notes, (v) => onSave({ notes: v }))
-    const ambience = scene.ambience_id ? entriesById.get(scene.ambience_id) : undefined
+    const ambiences = scene.ambiences.flatMap((id) => {
+        const row = entriesById.get(id)
+        return row ? [row] : []
+    })
+    // No list saved means every effect.
+    const offered = new Set(scene.effects ?? EFFECTS.map((fx) => fx.key))
+    const toggleEffect = (key: string) => {
+        const next = new Set(offered)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+        // Every effect ticked goes back to "all", so new effects show up too.
+        onSetEffects(next.size === EFFECTS.length ? null : EFFECTS.filter((fx) => next.has(fx.key)).map((fx) => fx.key))
+    }
+    const effectGroups = [...new Set(EFFECTS.map((fx) => fx.group))]
     const label = `Scene ${index + 1}`
     const headingId = `scene-${index + 1}-heading`
     const uses = scene.entries.flatMap((id) => {
@@ -314,33 +396,65 @@ const SceneCard = ({
                     {...notes}
                 />
                 <div data-slot="ambience">
-                    <SlotLabel className="tm-label">Ambience</SlotLabel>
-                    {ambience ? (
-                        <Chips>
-                            <li>
-                                <KeyedLink entry={toKeyedEntry(ambience)} />
-                                <RemoveButton
-                                    type="button"
-                                    aria-label={`Remove the ambience from ${label.toLowerCase()}`}
-                                    title="Remove"
-                                    onClick={onClearAmbience}
-                                >
-                                    <X size={16} aria-hidden />
-                                </RemoveButton>
-                            </li>
-                            <li>
-                                <Button variant="ghost" onClick={onPickAmbience}>
-                                    Change
-                                </Button>
-                            </li>
-                        </Chips>
-                    ) : (
-                        <Slot type="button" onClick={onPickAmbience}>
-                            <Plus size={16} aria-hidden />
-                            Add ambience
-                        </Slot>
-                    )}
+                    <SlotLabel className="tm-label">Ambiences</SlotLabel>
+                    <Chips>
+                        {ambiences.map((row, i) => {
+                            const entry = toKeyedEntry(row)
+                            return (
+                                <li key={row.id}>
+                                    <KeyedLink entry={entry} />
+                                    {ambiences.length > 1 &&
+                                        (i === 0 ? (
+                                            <FirstTag>plays first</FirstTag>
+                                        ) : (
+                                            <RemoveButton
+                                                type="button"
+                                                aria-label={`Play ${keyAccessibleName(entry)} first in ${label.toLowerCase()}`}
+                                                title="Play first"
+                                                onClick={() => onPlayFirst(row.id)}
+                                            >
+                                                <ChevronsLeft size={16} aria-hidden />
+                                            </RemoveButton>
+                                        ))}
+                                    <RemoveButton
+                                        type="button"
+                                        aria-label={`Remove ${keyAccessibleName(entry)} from ${label.toLowerCase()}`}
+                                        title="Remove"
+                                        onClick={() => onRemoveAmbience(row.id)}
+                                    >
+                                        <X size={16} aria-hidden />
+                                    </RemoveButton>
+                                </li>
+                            )
+                        })}
+                        <li>
+                            <Slot type="button" onClick={onAddAmbiences}>
+                                <Plus size={16} aria-hidden />
+                                {ambiences.length ? 'Add another ambience' : 'Add ambience'}
+                            </Slot>
+                        </li>
+                    </Chips>
                 </div>
+                <EffectGroups data-slot="effects">
+                    <legend>
+                        <SlotLabel className="tm-label">Sound effects</SlotLabel>
+                    </legend>
+                    {effectGroups.map((group) => (
+                        <EffectGroup key={group}>
+                            <span>{group}</span>
+                            {EFFECTS.filter((fx) => fx.group === group).map((fx) => (
+                                <EffectToggle key={fx.key}>
+                                    <input
+                                        type="checkbox"
+                                        checked={offered.has(fx.key)}
+                                        onChange={() => toggleEffect(fx.key)}
+                                    />
+                                    {fx.label}
+                                </EffectToggle>
+                            ))}
+                        </EffectGroup>
+                    ))}
+                </EffectGroups>
                 <div>
                     <SlotLabel className="tm-label">Uses</SlotLabel>
                     <Chips>
@@ -520,7 +634,10 @@ export const SessionPage = () => {
         await run(
             async () => {
                 if (picker.kind === 'ambience') {
-                    await updateScene(scene.id, { ambience_id: selected[0] ?? null })
+                    const added = selected.filter((id) => !scene.ambiences.includes(id))
+                    for (const [i, id] of added.entries()) {
+                        await addSceneAmbience(scene, id, scene.ambiences.length + i)
+                    }
                 } else {
                     const added = selected.filter((id) => !scene.entries.includes(id))
                     for (const [i, id] of added.entries()) {
@@ -528,14 +645,18 @@ export const SessionPage = () => {
                     }
                 }
             },
-            picker.kind === 'ambience' ? `Ambience set for scene ${index + 1}` : `Added to scene ${index + 1}`
+            picker.kind === 'ambience' ? `Ambiences added to scene ${index + 1}` : `Added to scene ${index + 1}`
         )
         setBusy(false)
         setPicker(null)
     }
 
     const pickedRows = picker ? picker.selected.flatMap((id) => entriesById.get(id) ?? []) : []
-    const newRows = picker?.kind === 'entries' ? pickedRows.filter((r) => !picker.scene.entries.includes(r.id)) : []
+    const newRows = picker
+        ? pickedRows.filter((r) =>
+              !(picker.kind === 'entries' ? picker.scene.entries : picker.scene.ambiences).includes(r.id)
+          )
+        : []
     const codes = (rows: LibraryRow[]) =>
         rows.map((r) => `${keyCode({ category: r.category as KeyCategory, number: r.number })} ${r.name}`).join(', ')
 
@@ -543,9 +664,9 @@ export const SessionPage = () => {
         <>
             <p className="tm-numerals" aria-live="polite" style={{ margin: 0, color: 'var(--tm-ink-muted)' }}>
                 {picker.kind === 'ambience'
-                    ? pickedRows[0]
-                        ? `Scene ${picker.index + 1} plays ${codes(pickedRows)}`
-                        : 'Pick the ambience this scene plays.'
+                    ? newRows.length > 0
+                        ? `Adds ${codes(newRows)} to scene ${picker.index + 1}`
+                        : 'Pick the ambiences this scene can play. Run mode switches between them.'
                     : newRows.length > 0
                     ? `Adds ${codes(newRows)} to scene ${picker.index + 1}`
                     : 'Pick what this scene uses.'}
@@ -553,9 +674,9 @@ export const SessionPage = () => {
             <PanelActions>
                 <Button
                     onClick={applyPicker}
-                    disabled={busy || (picker.kind === 'ambience' ? !pickedRows[0] : newRows.length === 0)}
+                    disabled={busy || newRows.length === 0}
                 >
-                    {picker.kind === 'ambience' ? 'Use this ambience' : 'Add to scene'}
+                    {picker.kind === 'ambience' ? 'Add ambiences' : 'Add to scene'}
                 </Button>
                 <Button variant="ghost" onClick={() => setPicker(null)}>
                     Cancel
@@ -607,19 +728,30 @@ export const SessionPage = () => {
                         count={s.scenes.length}
                         entriesById={entriesById}
                         onSave={(changes) => run(() => updateScene(scene.id, changes), 'Saved')}
-                        onPickAmbience={() =>
-                            setPicker({
-                                kind: 'ambience',
-                                scene,
-                                index: i,
-                                selected: scene.ambience_id ? [scene.ambience_id] : [],
-                            })
+                        onAddAmbiences={() =>
+                            setPicker({ kind: 'ambience', scene, index: i, selected: [...scene.ambiences] })
                         }
-                        onClearAmbience={() =>
+                        onRemoveAmbience={(entryId) =>
+                            run(async () => {
+                                await removeSceneAmbience(scene.id, entryId)
+                                await reorderSceneAmbiences(
+                                    scene.id,
+                                    scene.ambiences.filter((id) => id !== entryId)
+                                )
+                            }, `Ambience removed from scene ${i + 1}`)
+                        }
+                        onPlayFirst={(entryId) =>
                             run(
-                                () => updateScene(scene.id, { ambience_id: null }),
-                                `Ambience removed from scene ${i + 1}`
+                                () =>
+                                    reorderSceneAmbiences(scene.id, [
+                                        entryId,
+                                        ...scene.ambiences.filter((id) => id !== entryId),
+                                    ]),
+                                `Scene ${i + 1} now starts with it`
                             )
+                        }
+                        onSetEffects={(effects) =>
+                            run(() => updateScene(scene.id, { effects }), `Effects saved for scene ${i + 1}`)
                         }
                         onAddEntries={() =>
                             setPicker({ kind: 'entries', scene, index: i, selected: [...scene.entries] })
@@ -650,22 +782,26 @@ export const SessionPage = () => {
 
             {picker && (
                 <ToolPanel
-                    title={picker.kind === 'ambience' ? 'Pick an ambience' : 'Add from library'}
+                    title={picker.kind === 'ambience' ? 'Add ambiences' : 'Add from library'}
                     eyebrow={`Session ${s.number} · ${sceneTitle(picker.scene, picker.index)}`}
                     onClose={() => setPicker(null)}
                     footer={pickerFooter}
                     fallbackFocus={() =>
-                        // The ambience link that replaced "Add ambience", else the scene's heading.
-                        document.querySelector<HTMLElement>(`#scene-${picker.index + 1} [data-slot=ambience] a`) ??
+                        // The scene's ambience button, else its heading.
+                        document.querySelector<HTMLElement>(`#scene-${picker.index + 1} [data-slot=ambience] li:last-child button`) ??
                         document.querySelector<HTMLElement>(`#scene-${picker.index + 1} h2`)
                     }
                 >
                     {picker.kind === 'ambience' ? (
                         <EntryPicker
                             legend="Ambiences in your library"
+                            multiple
                             entries={ambiences}
                             selected={picker.selected}
-                            onChange={(selected) => setPicker({ ...picker, selected })}
+                            onChange={(selected) =>
+                                // The scene's ambiences stay ticked; remove those on the scene itself.
+                                setPicker({ ...picker, selected: [...new Set([...picker.scene.ambiences, ...selected])] })
+                            }
                             empty={
                                 <>
                                     No ambiences yet. Save a scene in the{' '}
