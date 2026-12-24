@@ -125,12 +125,19 @@ export class SoundscapeEngine {
     private nextStrike = Infinity
     private timer: number | undefined
     private onsetCache = new Map<string, number[]>()
+    // Effects fired by hand that are still sounding, by effect key, so a lit
+    // pad can stop its own sound.
+    private manual = new Map<string, { src: AudioBufferSourceNode; env: GainNode }[]>()
+    // Elements whose sounds failed to load; the rest of the mix plays on.
+    private failed = new Set<ElementKey>()
     private loudnessCache = new Map<string, number>()
 
     // Called whenever the set of elements still loading changes, and when a
     // sound fails to load after start.
     onLoadingChange?: (loading: ElementKey[]) => void
     onError?: (message: string) => void
+    // Called when the set of elements that couldn't load changes.
+    onFailedChange?: (failed: ElementKey[]) => void
 
     constructor(settings: SoundscapeSettings) {
         this.settings = settings
@@ -156,8 +163,17 @@ export class SoundscapeEngine {
         const files = [...new Set([...keys.flatMap(elementFiles), ...this.ambienceFiles(this.settings.context)])]
         let loaded = 0
         onProgress?.(0, files.length)
-        await Promise.all(files.map((f) => this.load(f).then(() => onProgress?.(++loaded, files.length))))
-        await Promise.all([...keys.map((k) => this.ensureElement(k)), this.ensureAmbience(this.settings.context)])
+        const results = await Promise.allSettled(
+            files.map((f) => this.load(f).then(() => onProgress?.(++loaded, files.length)))
+        )
+        // Nothing loaded at all: the sound can't start. One missing element
+        // only silences that element (see onFailedChange).
+        const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+        if (failure && results.every((r) => r.status === 'rejected')) throw failure.reason
+        await Promise.allSettled([
+            ...keys.map((k) => this.ensureElement(k)),
+            this.ensureAmbience(this.settings.context),
+        ])
 
         this.applyAll(0.05)
         // Dev-only handle for poking at the mix from the console / tests.
@@ -171,6 +187,7 @@ export class SoundscapeEngine {
 
     dispose() {
         window.clearInterval(this.timer)
+        this.manual.clear()
         this.sources.forEach((s) => s.stop())
         this.ctx?.close()
         this.ctx = null
@@ -231,6 +248,18 @@ export class SoundscapeEngine {
 
     private notifyLoading() {
         this.onLoadingChange?.(ELEMENT_KEYS.filter((k) => this.elements[k]?.status === 'loading'))
+        this.onFailedChange?.([...this.failed])
+    }
+
+    /** Tries the elements that failed to load again, if they're still turned up. */
+    retry() {
+        if (!this.ctx) return
+        for (const key of [...this.failed]) {
+            this.failed.delete(key)
+            if (this.settings[key] > 0) this.background(this.ensureElement(key))
+        }
+        this.background(this.ensureAmbience(this.settings.context))
+        this.notifyLoading()
     }
 
     private ensureElement(key: ElementKey): Promise<void> {
@@ -249,9 +278,11 @@ export class SoundscapeEngine {
                 await Promise.all(elementFiles(key).map((f) => this.load(f)))
                 this.buildElement(key, state)
                 state.status = 'ready'
+                this.failed.delete(key)
                 this.applyAll(SMOOTH)
             } catch (err) {
                 delete this.elements[key]
+                this.failed.add(key)
                 throw err
             } finally {
                 this.notifyLoading()
@@ -459,7 +490,9 @@ export class SoundscapeEngine {
         if (effect.kind === 'thunder') {
             await this.ensureElement('thunder')
             const closeness = clamp(effect.closeness + (Math.random() - 0.5) * 0.1, 0, 1)
-            return this.strike(Math.max(effect.closeness, 0.3), closeness)
+            const { duration, src, env } = this.strike(Math.max(effect.closeness, 0.3), closeness)
+            this.track(effect.key, src, env)
+            return duration
         }
 
         const buffer = await this.load(effect.file)
@@ -491,7 +524,37 @@ export class SoundscapeEngine {
             .connect(effect.outdoor ? this.nodes.outdoor : this.nodes.local)
         src.start(now, offset, duration)
         src.onended = () => pan.disconnect()
+        this.track(effect.key, src, env)
         return duration
+    }
+
+    private track(key: string, src: AudioBufferSourceNode, env: GainNode) {
+        const list = this.manual.get(key) ?? []
+        list.push({ src, env })
+        this.manual.set(key, list)
+        src.addEventListener('ended', () => {
+            const left = (this.manual.get(key) ?? []).filter((n) => n.src !== src)
+            if (left.length) this.manual.set(key, left)
+            else this.manual.delete(key)
+        })
+    }
+
+    /** Fades out an effect fired by hand (a lit pad pressed again). */
+    stopEffect(key: string) {
+        const ctx = this.ctx
+        if (!ctx) return
+        const now = ctx.currentTime
+        for (const { src, env } of this.manual.get(key) ?? []) {
+            env.gain.cancelScheduledValues(now)
+            env.gain.setValueAtTime(env.gain.value, now)
+            env.gain.linearRampToValueAtTime(0, now + 0.2)
+            src.stop(now + 0.25)
+        }
+        this.manual.delete(key)
+    }
+
+    stopAllEffects() {
+        for (const key of [...this.manual.keys()]) this.stopEffect(key)
     }
 
     private loudnessFor(file: string) {
@@ -512,7 +575,7 @@ export class SoundscapeEngine {
         return onsets
     }
 
-    private strike(t: number, closenessOverride?: number): number {
+    private strike(t: number, closenessOverride?: number) {
         const ctx = this.audio
         const file = elementFiles('thunder')[0]
         const buffer = this.buffer(file)
@@ -544,6 +607,6 @@ export class SoundscapeEngine {
         src.connect(filter).connect(env).connect(this.nodes.outdoor)
         src.start(now, offset, duration)
         src.onended = () => env.disconnect()
-        return duration
+        return { duration, src, env }
     }
 }

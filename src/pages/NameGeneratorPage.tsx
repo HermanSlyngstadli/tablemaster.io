@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import styled, { css } from 'styled-components'
 import {
     DeckIcon,
+    RadioPads,
     DeckSurface,
     DeckTitle,
     Display,
@@ -787,51 +788,6 @@ const channel = (key: ChannelKey) => CHANNELS.find((c) => c.key === key) ?? CHAN
 // Radio pads: a row of pads that acts as one radio group, with arrow keys.
 // ---------------------------------------------------------------------------
 
-function RadioPads<T extends string>({
-    label,
-    value,
-    options,
-    onChange,
-    renderPad,
-}: {
-    label: string
-    value: T
-    options: T[]
-    onChange: (value: T) => void
-    renderPad: (
-        option: T,
-        props: React.ComponentProps<typeof Pad> & { ref: React.Ref<HTMLButtonElement> }
-    ) => React.ReactNode
-}) {
-    const refs = useRef<(HTMLButtonElement | null)[]>([])
-    const onKeyDown = (e: React.KeyboardEvent, index: number) => {
-        const step =
-            e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-        if (!step) return
-        e.preventDefault()
-        const next = (index + step + options.length) % options.length
-        onChange(options[next])
-        refs.current[next]?.focus()
-    }
-    return (
-        <PadRow role="radiogroup" aria-label={label}>
-            {options.map((option, i) =>
-                renderPad(option, {
-                    ref: (el: HTMLButtonElement | null) => {
-                        refs.current[i] = el
-                    },
-                    role: 'radio',
-                    'aria-checked': option === value,
-                    tabIndex: option === value ? 0 : -1,
-                    $lit: option === value,
-                    onClick: () => onChange(option),
-                    onKeyDown: (e: React.KeyboardEvent) => onKeyDown(e, i),
-                })
-            )}
-        </PadRow>
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
@@ -1461,6 +1417,7 @@ export const NameGeneratorPage = () => {
                                 <WellLabel id="kind-label">Kind</WellLabel>
                             </WellHeader>
                             <RadioPads<CategoryKey>
+                                container={PadRow}
                                 label="Kind"
                                 value={category}
                                 options={Object.keys(CATEGORIES) as CategoryKey[]}
@@ -1533,6 +1490,7 @@ export const NameGeneratorPage = () => {
                                 </Aside>
                             </WellHeader>
                             <RadioPads<LengthKey>
+                                container={PadRow}
                                 label="Length"
                                 value={lengthPreset === 'custom' ? ('' as LengthKey) : lengthPreset}
                                 options={Object.keys(LENGTHS) as LengthKey[]}

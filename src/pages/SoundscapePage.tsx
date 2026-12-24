@@ -1,16 +1,52 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import styled from 'styled-components'
-import { ToggleGroup } from '@digdir/designsystemet-react'
-import { Button } from '../components/Button'
-import { Notice } from '../components/Notice'
-import { Panel, PanelHeader } from '../components/Panel'
-import { PageHeader, ToolColumns, WorkArea } from '../components/WorkArea'
+import {
+    Bird,
+    CloudLightning,
+    CloudRain,
+    Feather,
+    Flame,
+    FlaskConical,
+    Footprints,
+    House,
+    Link2,
+    Moon,
+    Mountain,
+    Pause,
+    Play,
+    Save,
+    Sparkles,
+    Square,
+    Sun,
+    Tent,
+    Users,
+    Waves,
+    Wind,
+    X,
+    Zap,
+    type LucideIcon,
+} from 'lucide-react'
+import {
+    DeckSurface,
+    DeckTitle,
+    Display,
+    DisplayNotice,
+    Knob,
+    Pad,
+    RadioPads,
+    TextButton,
+    VerticalFader,
+    Well,
+    WellLabel,
+} from '../components/deck/Deck'
+import { KeyedLink } from '../components/keys/KeyedLink'
 import { keyAccessibleName, keyCode } from '../components/keys/keys'
 import { useAuth } from '../contexts/AuthContext'
 import { useCampaign } from '../contexts/CampaignContext'
 import { useLibrary } from '../contexts/LibraryContext'
-import { LibraryRow, toKeyedEntry } from '../services/library'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { LibraryEntryChanges, LibraryRow, toKeyedEntry } from '../services/library'
 import { Json } from '../database-generated.types'
 import {
     CONTEXTS,
@@ -25,6 +61,7 @@ import {
     stormPosition,
     stormSettings,
     type ContextKey,
+    type Effect,
     type ElementGroup,
     type ElementKey,
     type Scene,
@@ -32,378 +69,55 @@ import {
 } from '../soundscape/definitions'
 import { useSoundscape } from '../soundscape/useSoundscape'
 
-const Transport = styled.div`
-    display: flex;
-    align-items: center;
-    gap: var(--tm-space-lg);
-    flex-wrap: wrap;
-`
+/*
+ * Soundscape as a deck (design board "4 · Pad deck with faders", phone boards
+ * 8, 9 and 14, and the Soundscape states in "7 · Deck states"). A display that
+ * says what's playing, a mixer with the Overall weather knob and a fader per
+ * element, and pads for scenes, where you are and effects.
+ *
+ * Green means sounding now: the Pause pad while playing, an effect pad while
+ * its sound runs, the meters and the clock.
+ */
 
-const VolumeLabel = styled.label`
-    display: flex;
-    align-items: center;
-    gap: var(--tm-space-sm);
-    font: var(--tm-type-ui);
-    color: var(--tm-ink-muted);
-`
+// --- Data for the deck --------------------------------------------------------
 
-const Column = styled.div`
-    display: flex;
-    flex-direction: column;
-    gap: var(--tm-space-xl);
-    min-width: 0;
-`
+const ELEMENT_ICON: Record<ElementKey, LucideIcon> = {
+    rain: CloudRain,
+    wind: Wind,
+    thunder: Zap,
+    fire: Flame,
+    water: Waves,
+    crowd: Users,
+}
 
-const SectionTitle = styled.h2`
-    margin: 0;
-    font: var(--tm-type-title);
-`
+const CONTEXT_ICON: Record<ContextKey, LucideIcon> = { outside: Sun, roof: Tent, inside: House, cave: Mountain }
 
-const Section = styled(Panel)`
-    display: flex;
-    flex-direction: column;
-    gap: var(--tm-space-lg);
-`
+const EFFECT_ICON: Record<string, LucideIcon> = {
+    thunderClap: Zap,
+    rumble: CloudLightning,
+    gust: Wind,
+    wolf: Moon,
+    owl: Feather,
+    crows: Bird,
+    horses: Footprints,
+    seagulls: Waves,
+    chime: Sparkles,
+    potion: FlaskConical,
+}
 
-const ElementControl = styled.div`
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-`
-
-const ElementHeader = styled.div`
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-`
-
-const ElementName = styled.label`
-    font-weight: 600;
-    font-size: 1.05rem;
-`
-
-const StageNow = styled.span`
-    color: var(--tm-ink);
-    font-weight: 600;
-`
-
-const Range = styled.input`
-    width: 100%;
-    margin: 0;
-    accent-color: var(--tm-action);
-`
-
-const StageScale = styled.div`
-    position: relative;
-    height: 1.2em;
-    font-size: 0.75rem;
-    color: var(--tm-ink-muted);
-
-    span {
-        position: absolute;
-        transform: translateX(-50%);
-        white-space: nowrap;
-    }
-    span:first-child {
-        transform: none;
-    }
-`
-
-const ContextDescription = styled.p`
-    margin: 0;
-    font-size: 15px;
-    color: var(--tm-ink-muted);
-`
-
-// Even rows only for the 12 built-in scenes: 6, 4 or 2 across.
-const SceneGrid = styled.div`
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-
-    @media (min-width: 1300px) {
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-    }
-    @media (max-width: 600px) {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    gap: 8px;
-`
-
-const SceneButton = styled.button<{ $active: boolean }>`
-    padding: 12px;
-    min-height: 64px;
-    text-align: left;
-    font: inherit;
-    border-radius: var(--tm-radius-control);
-    cursor: pointer;
-    color: var(--tm-ink);
-    background: ${(p) => (p.$active ? 'var(--tm-selected-wash)' : 'var(--tm-surface)')};
-    border: 1px solid ${(p) => (p.$active ? 'var(--tm-ink)' : 'var(--tm-hairline)')};
-    box-shadow: ${(p) => (p.$active ? 'inset 0 0 0 1px var(--tm-ink)' : 'none')};
-
-    &:hover {
-        border-color: var(--tm-hairline-strong);
-    }
-    &:focus-visible {
-        outline: 2px solid var(--tm-ink);
-        outline-offset: 2px;
-    }
-`
-
-const SceneMeta = styled.span`
-    display: block;
-    margin-top: 4px;
-    font-size: 0.75rem;
-    color: var(--tm-ink-muted);
-`
-
-const EffectGroup = styled.div`
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-`
-
-const EffectGroupLabel = styled.span`
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--tm-ink-muted);
-`
-
-const EffectGrid = styled.div`
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-`
-
-const EffectButton = styled.button`
-    position: relative;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 12px;
-    font: inherit;
-    text-align: left;
-    color: var(--tm-ink);
-    background: var(--tm-surface);
-    border: 1px solid var(--tm-hairline);
-    border-radius: var(--tm-radius-control);
-    cursor: pointer;
-
-    &:hover:not(:disabled) {
-        border-color: var(--tm-hairline-strong);
-        background: var(--tm-surface-hover);
-    }
-    &:active:not(:disabled) {
-        background: var(--tm-surface-active);
-    }
-    &:disabled {
-        cursor: not-allowed;
-        opacity: 0.5;
-    }
-    &:focus-visible {
-        outline: 2px solid var(--tm-ink);
-        outline-offset: 2px;
-    }
-`
-
-const Kbd = styled.kbd`
-    flex-shrink: 0;
-    min-width: 1.4em;
-    padding: 0 4px;
-    font: inherit;
-    font-size: 0.75rem;
-    text-align: center;
-    border-radius: 4px;
-    border: 1px solid var(--tm-hairline-strong);
-    color: var(--tm-ink-muted);
-`
-
-// Drains left-to-right over the effect's length, so you can see it playing.
-const Progress = styled.span<{ $seconds: number }>`
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 3px;
-    width: 100%;
-    background: var(--tm-playing);
-    transform-origin: left;
-    animation: drain ${(p) => p.$seconds}s linear forwards;
-
-    @keyframes drain {
-        from {
-            transform: scaleX(1);
-        }
-        to {
-            transform: scaleX(0);
-        }
-    }
-`
-
-const Hint = styled.p`
-    margin: 0;
-    font-size: 15px;
-    color: var(--tm-ink-muted);
-`
-
-const StormControl = styled(ElementControl)`
-    padding: 12px 14px 8px;
-    border-radius: var(--tm-radius-control);
-    background: var(--tm-ground);
-    border: 1px solid var(--tm-hairline);
-`
-
-const StormHint = styled.span`
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--tm-ink-muted);
-`
-
-const SubHeading = styled.h3`
-    margin: var(--tm-space-sm) 0 0;
-    font-size: 0.75rem;
-    font-weight: 400;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--tm-ink-muted);
-`
-
-const SavedGrid = styled.div`
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 8px;
-`
-
-const SavedCard = styled.div`
-    position: relative;
-    display: flex;
-
-    & > button:first-child {
-        flex: 1;
-        padding-right: 36px;
-    }
-`
-
-const DeleteButton = styled.button`
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    width: 26px;
-    height: 26px;
-    display: grid;
-    place-items: center;
-    font: inherit;
-    font-size: 1.1rem;
-    line-height: 1;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--tm-ink-muted);
-    cursor: pointer;
-
-    &:hover {
-        background: var(--tm-surface-hover);
-        color: var(--tm-ink);
-    }
-    &:focus-visible {
-        outline: 2px solid var(--tm-ink);
-    }
-`
-
-const SaveCard = styled.button`
-    min-height: 64px;
-    padding: 12px;
-    font: inherit;
-    text-align: left;
-    border-radius: var(--tm-radius-control);
-    border: 1px dashed var(--tm-hairline-strong);
-    background: transparent;
-    color: var(--tm-ink-muted);
-    cursor: pointer;
-
-    &:hover {
-        color: var(--tm-ink);
-        border-color: var(--tm-ink-muted);
-    }
-    &:focus-visible {
-        outline: 2px solid var(--tm-ink);
-        outline-offset: 2px;
-    }
-`
-
-// A saved scene's key, in the card's corner: blue, because it is a key.
-const KeyStub = styled(Link)`
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    padding: 1px 6px;
-    border: 1px solid var(--tm-key-line);
-    border-radius: var(--tm-radius-key);
-    background: var(--tm-key-wash);
-    color: var(--tm-key);
-    font: var(--tm-type-key);
-    font-size: 14px;
-    font-variant-numeric: var(--tm-numerals);
-    text-decoration: none;
-
-    &:hover {
-        text-decoration: underline;
-    }
-
-    &:focus-visible {
-        outline: 2px solid var(--tm-key);
-        outline-offset: 2px;
-    }
-`
-
-const SceneKeyCard = styled.div`
-    position: relative;
-    display: flex;
-
-    & > button:first-child {
-        flex: 1;
-        padding-right: 52px;
-    }
-`
-
-const SaveForm = styled.form`
-    grid-column: span 2;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px;
-    min-height: 64px;
-    border-radius: var(--tm-radius-control);
-    border: 1px solid var(--tm-hairline-strong);
-
-    & input {
-        flex: 1;
-        min-width: 0;
-        padding: 8px 10px;
-        font: inherit;
-        color: inherit;
-        background: var(--tm-surface);
-        border: 1px solid var(--tm-hairline-strong);
-        border-radius: 6px;
-    }
-    & input:focus-visible {
-        outline: 2px solid var(--tm-ink);
-    }
-
-    @media (max-width: 600px) {
-        grid-column: 1 / -1;
-    }
-`
+const GROUP_COLOUR: Record<Effect['group'], string> = {
+    Weather: 'var(--tm-deck-sky)',
+    Creatures: 'var(--tm-deck-ember)',
+    Magic: 'var(--tm-deck-rose)',
+}
 
 const EFFECT_GROUPS = [...new Set(EFFECTS.map((e) => e.group))]
-const ELEMENT_GROUPS: { group: ElementGroup; heading: string }[] = [
-    { group: 'Weather', heading: 'Weather' },
-    { group: 'Surroundings', heading: 'Surroundings' },
-]
+const CONTEXT_KEYS = Object.keys(CONTEXTS) as ContextKey[]
+const ELEMENT_GROUPS: ElementGroup[] = ['Weather', 'Surroundings']
+const METER_SEGMENTS = 14
 
 const SAVED_KEY = 'soundscape-scenes'
+const UNDO_MS = 6000
 
 const loadSaved = (): Scene[] => {
     try {
@@ -418,20 +132,19 @@ const loadSaved = (): Scene[] => {
         return []
     }
 }
-const CONTEXT_KEYS = Object.keys(CONTEXTS) as ContextKey[]
 
 const sameSettings = (a: SoundscapeSettings, b: SoundscapeSettings) =>
     a.context === b.context && ELEMENT_KEYS.every((k) => Math.abs(a[k] - b[k]) < 0.005)
 
+const elementStages = (s: SoundscapeSettings) =>
+    ELEMENT_KEYS.filter((k) => s[k] > 0).map((k) => {
+        const el = elementDef(k)
+        const stage = stageFor(el.stages, s[k]).toLowerCase()
+        return el.noun ? `${stage} ${el.noun}` : stage
+    })
+
 const describeScene = (s: SoundscapeSettings) =>
-    [
-        ...ELEMENT_KEYS.filter((k) => s[k] > 0).map((k) => {
-            const el = elementDef(k)
-            const stage = stageFor(el.stages, s[k]).toLowerCase()
-            return el.noun ? `${stage} ${el.noun}` : stage
-        }),
-        CONTEXTS[s.context].label.toLowerCase(),
-    ].join(' · ')
+    [...elementStages(s), CONTEXTS[s.context].label.toLowerCase()].join(' · ')
 
 /** What a saved scene keeps in its library entry. */
 type SceneEntryData = { tool: 'sounds'; settings: SoundscapeSettings }
@@ -445,30 +158,765 @@ const sceneFromEntry = (row: LibraryRow): Scene | null => {
 
 const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
 
+const clock = (seconds: number) => {
+    const h = Math.floor(seconds / 3600)
+    const m = Math.floor((seconds % 3600) / 60)
+    const s = String(seconds % 60).padStart(2, '0')
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
+
+const listWords = (words: string[]) =>
+    words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+
+/** A just-saved mix, kept for Undo. */
+type JustSaved =
+    | { where: 'library'; row: LibraryRow; previous: LibraryEntryChanges | null }
+    | { where: 'browser'; name: string; previous: Scene | null }
+
+/** What the display says when something needs saying. */
+type DisplayState = {
+    tone?: 'error'
+    title: string
+    line: string
+    action?: { label: string; onClick: () => void; disabled?: boolean }
+}
+
+// --- Layout -----------------------------------------------------------------
+
+const TABLET = '(max-width: 1199px)'
+const NARROW = '(max-width: 999px)'
+
+const TopRow = styled.div`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px 20px;
+`
+
+const TitleBlock = styled.div`
+    flex: 0 0 auto;
+    min-width: 150px;
+
+    h1 {
+        margin: 0;
+        font: 700 30px / 1 var(--tm-font);
+    }
+    p {
+        margin: 6px 0 0;
+        font-size: 16px;
+        color: var(--tm-on-plum-muted);
+    }
+`
+
+const Screen = styled(Display)`
+    flex: 1 1 360px;
+
+    /* Narrower: title, volume and transport on one row, the display below */
+    @media ${TABLET} {
+        order: 1;
+        flex-basis: 100%;
+    }
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+    min-height: 76px;
+    padding: 8px 18px 8px 14px;
+`
+
+const ScreenText = styled.div<{ $tone?: 'error' }>`
+    flex: 1 1 auto;
+    min-width: 0;
+
+    strong {
+        display: block;
+        font: 700 21px / 1.15 var(--tm-font);
+        color: ${(p) => (p.$tone === 'error' ? 'var(--tm-deck-error)' : 'var(--tm-deck-selected)')};
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    span {
+        display: block;
+        font-size: 14px;
+        line-height: 1.35;
+        color: var(--tm-on-plum-muted);
+    }
+`
+
+const Clock = styled.span<{ $live: boolean }>`
+    flex: none;
+    font: 700 22px / 1 var(--tm-font);
+    font-variant-numeric: tabular-nums;
+    color: ${(p) => (p.$live ? 'var(--tm-deck-live)' : 'var(--tm-on-plum-muted)')};
+`
+
+const KeySlot = styled.span`
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+`
+
+const VolumeBlock = styled.div`
+    flex: none;
+
+    @media ${TABLET} {
+        margin-left: auto;
+    }
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    span {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--tm-on-plum-muted);
+    }
+`
+
+const Transport = styled.div`
+    flex: none;
+    display: flex;
+    gap: 10px;
+`
+
+const TransportPad = styled(Pad)`
+    height: 76px;
+    min-width: 104px;
+    padding: 0 18px;
+    font-size: 18px;
+
+    > span {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+    }
+`
+
+const Mixer = styled(Well)`
+    display: flex;
+    gap: 12px;
+    padding: 12px 16px 16px;
+
+    @media ${NARROW} {
+        flex-direction: column;
+    }
+`
+
+const OverallColumn = styled.div`
+    flex: 0 0 170px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 0 10px;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #2b2330, #221b26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px #3a3240;
+
+    @media ${NARROW} {
+        flex: none;
+        flex-direction: row;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        gap: 6px 16px;
+    }
+`
+
+const OverallText = styled.div`
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+
+    @media ${NARROW} {
+        flex: 1 1 220px;
+        align-items: flex-start;
+        text-align: left;
+    }
+`
+
+const OverallLabel = styled.span`
+    font: 700 15px / 1.2 var(--tm-font);
+    color: var(--tm-on-plum);
+`
+
+const StageList = styled.ul`
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 8px;
+    max-width: 150px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        font-size: 13px;
+        color: var(--tm-on-plum-muted);
+    }
+    li[aria-current='true'] {
+        font-weight: 700;
+        color: var(--tm-on-plum);
+    }
+
+    @media ${NARROW} {
+        justify-content: flex-start;
+        max-width: none;
+    }
+`
+
+const Small = styled.span`
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--tm-on-plum-muted);
+`
+
+const Readout = styled.div`
+    width: calc(100% - 20px);
+    padding: 4px 4px 5px;
+    border-radius: 4px;
+    background: var(--tm-deck-fader-track);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+    text-align: center;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--tm-on-plum);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    @media ${NARROW} {
+        width: auto;
+        padding: 4px 10px 5px;
+    }
+`
+
+const ChannelGroup = styled.div`
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+`
+
+const GroupHeader = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 20px;
+
+    &::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: #3a3240;
+    }
+`
+
+const GroupLabel = styled.h3`
+    margin: 0;
+    font: 700 13px / 1.3 var(--tm-font);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--tm-on-plum-muted);
+`
+
+const Linked = styled.span`
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--tm-deck-sky);
+`
+
+const Strips = styled.div`
+    display: flex;
+    gap: 10px;
+`
+
+const Strip = styled.div`
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 0 10px;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #2b2330, #221b26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px #3a3240;
+`
+
+const StripName = styled.label`
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: 700 15px / 1.2 var(--tm-font);
+    color: var(--tm-on-plum);
+    cursor: pointer;
+`
+
+const FaderBay = styled.div`
+    display: flex;
+    gap: 6px;
+    align-items: stretch;
+`
+
+const Ticks = styled.div`
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: space-between;
+    padding: 11px 0;
+
+    span {
+        width: 8px;
+        height: 1.5px;
+        background: var(--tm-on-plum-muted);
+        opacity: 0.5;
+    }
+`
+
+const Meter = styled.div`
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 3px;
+    width: 6px;
+    padding: 11px 0;
+`
+
+const Segment = styled.span<{ $on: boolean }>`
+    flex: 1 1 0;
+    border-radius: 1.5px;
+    background: ${(p) => (p.$on ? 'var(--tm-deck-live)' : '#3a2433')};
+`
+
+const Lower = styled.div`
+    display: grid;
+    grid-template-columns: minmax(0, 524px) 112px minmax(0, 1fr);
+    grid-template-areas: 'scenes where effects';
+    gap: 20px 24px;
+    align-items: start;
+
+    @media ${TABLET} {
+        grid-template-columns: minmax(0, 1fr) 112px;
+        grid-template-areas: 'scenes where' 'effects effects';
+    }
+`
+
+const Area = styled.section<{ $area: string }>`
+    grid-area: ${(p) => p.$area};
+    min-width: 0;
+`
+
+const AreaHeader = styled.div`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    min-height: 44px;
+    margin-bottom: 8px;
+`
+
+const SceneGrid = styled.div`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+`
+
+const ScenePad = styled(Pad)`
+    width: 100%;
+    height: 84px;
+    padding: 0;
+    text-align: left;
+`
+
+const PadIcon = styled.span`
+    position: absolute;
+    top: 8px;
+    right: 9px;
+    display: flex;
+`
+
+const PadNumber = styled.span`
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+`
+
+const PadName = styled.span`
+    position: absolute;
+    left: 10px;
+    right: 8px;
+    bottom: 12px;
+    font-size: 14px;
+    line-height: 1.12;
+`
+
+const PadKey = styled.span`
+    position: absolute;
+    top: 7px;
+    left: 9px;
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: #1d2b3b;
+    border: 1px solid #36557a;
+    color: var(--tm-deck-sky);
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+`
+
+const SavedSlot = styled.div`
+    position: relative;
+    min-width: 0;
+`
+
+const DeleteSaved = styled.button.attrs({ type: 'button' })`
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--tm-on-plum-muted);
+    cursor: pointer;
+
+    &:hover {
+        background: rgba(0, 0, 0, 0.25);
+        color: var(--tm-on-plum);
+    }
+    &:focus-visible {
+        outline: 2px solid var(--tm-key);
+    }
+`
+
+const SaveTile = styled.button.attrs({ type: 'button' })`
+    height: 84px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 12px;
+    border: 1.5px dashed var(--tm-deck-display-edge);
+    background: transparent;
+    color: var(--tm-on-plum-muted);
+    font: 700 14px / 1.1 var(--tm-font);
+    cursor: pointer;
+
+    &:hover {
+        color: var(--tm-on-plum);
+        border-color: var(--tm-on-plum-muted);
+    }
+    &:focus-visible {
+        outline: 2px solid var(--tm-key);
+        outline-offset: 2px;
+    }
+`
+
+const SaveForm = styled.form`
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 12px;
+    border: 1.5px solid var(--tm-deck-display-edge);
+
+    input {
+        flex: 1 1 180px;
+        min-width: 0;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--tm-deck-display);
+        box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--tm-deck-display-edge);
+        color: var(--tm-on-plum);
+        font: 500 16px / 1 var(--tm-font);
+    }
+    input:focus-visible {
+        outline: 2px solid var(--tm-key);
+    }
+`
+
+const WhereColumn = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+`
+
+const WherePad = styled(Pad)`
+    height: 78px;
+    width: 100%;
+    padding: 0 6px;
+    font-size: 14px;
+
+    > span {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+    }
+`
+
+const Legend = styled.span`
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--tm-on-plum-muted);
+
+    &::before {
+        content: '';
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--dot);
+    }
+`
+
+const Spacer = styled.span`
+    flex: 1;
+`
+
+const EffectGrid = styled.div`
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+`
+
+const EffectPad = styled(Pad)`
+    width: 100%;
+    height: 96px;
+    padding: 0;
+    text-align: left;
+
+    &[aria-disabled='true'] {
+        cursor: default;
+        opacity: 0.5;
+    }
+`
+
+// Drains left to right over the effect's length, so you can see it playing.
+const Progress = styled.span<{ $seconds: number }>`
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 5px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(28, 4, 19, 0.75);
+    transform-origin: left;
+    animation: drain ${(p) => p.$seconds}s linear forwards;
+
+    @keyframes drain {
+        from {
+            transform: scaleX(1);
+        }
+        to {
+            transform: scaleX(0);
+        }
+    }
+`
+
+const Unavailable = styled.span`
+    display: block;
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--tm-on-plum-muted);
+`
+
+const Hint = styled.p`
+    margin: 12px 0 0;
+    font-size: 14px;
+    color: var(--tm-on-plum-muted);
+`
+
+// --- Phone ------------------------------------------------------------------
+
+const PhoneScreen = styled(Display)`
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 10px 10px 14px;
+
+    ${ScreenText} strong {
+        font-size: 18px;
+        white-space: normal;
+    }
+`
+
+const PhoneMeta = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 26px;
+`
+
+const PhoneTransport = styled(Pad)`
+    width: 52px;
+    height: 52px;
+    min-height: 52px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+`
+
+const Tabs = styled.div`
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--tm-deck-well);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+`
+
+const Tab = styled(Pad)`
+    min-height: 44px;
+    font-size: 15px;
+`
+
+const PhoneEffects = styled.div`
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+`
+
+const PhoneEffect = styled(EffectPad)`
+    height: 76px;
+`
+
+const PhoneWhere = styled.div`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+`
+
+const PhoneWherePad = styled(WherePad)`
+    height: 60px;
+    font-size: 13px;
+`
+
+const PhoneScenes = styled.div`
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+`
+
+const PhoneScenePad = styled(ScenePad)`
+    height: 60px;
+`
+
+const PhoneOverall = styled(Display)`
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+`
+
+const MixRow = styled.div`
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) 84px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #2b2330, #221b26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px #3a3240;
+
+    output {
+        text-align: right;
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--tm-on-plum);
+    }
+`
+
+const HorizontalFader = styled.input.attrs({ type: 'range' })`
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    accent-color: var(--tm-deck-selected);
+
+    &:focus-visible {
+        outline: 2px solid var(--tm-key);
+        outline-offset: 2px;
+    }
+`
+
+const Stack = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+`
+
+// --- Page -------------------------------------------------------------------
+
 export const SoundscapePage = () => {
     const { user } = useAuth()
     const { campaign } = useCampaign()
     const library = useLibrary()
     const signedIn = !!user
+    const phone = useMediaQuery('(max-width: 767px)')
 
     const [settings, setSettings] = useState<SoundscapeSettings>(DEFAULT_SETTINGS)
-    const { status, running, toggle, volume, setVolume, fire, playing, loadingKeys, loadError } = useSoundscape(settings)
+    const sound = useSoundscape(settings)
+    const { status, running } = sound
     // Signed out, scenes are kept in this browser.
     const [localSaved, setLocalSaved] = useState<Scene[]>(loadSaved)
     const [saveName, setSaveName] = useState<string | null>(null)
     const [saveError, setSaveError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
+    const [justSaved, setJustSaved] = useState<JustSaved | null>(null)
+    const [undoing, setUndoing] = useState(false)
     const [announce, setAnnounce] = useState('')
     const [importHidden, setImportHidden] = useState(false)
     const [importing, setImporting] = useState(false)
+    const [online, setOnline] = useState(() => navigator.onLine)
+    const [tab, setTab] = useState<'effects' | 'scenes' | 'mix'>('effects')
     const nameInput = useRef<HTMLInputElement>(null)
     const naming = saveName !== null
+
     // Opening the save form was a deliberate click, so move focus into it.
     useEffect(() => {
         if (naming) nameInput.current?.focus()
     }, [naming])
 
     useEffect(() => localStorage.setItem(SAVED_KEY, JSON.stringify(localSaved)), [localSaved])
+
+    useEffect(() => {
+        const update = () => setOnline(navigator.onLine)
+        window.addEventListener('online', update)
+        window.addEventListener('offline', update)
+        return () => {
+            window.removeEventListener('online', update)
+            window.removeEventListener('offline', update)
+        }
+    }, [])
+
+    // The saved confirmation and its Undo last a few seconds.
+    useEffect(() => {
+        if (!justSaved) return
+        const timer = window.setTimeout(() => setJustSaved(null), UNDO_MS)
+        return () => window.clearTimeout(timer)
+    }, [justSaved])
 
     // Signed in, your scenes are the campaign's ambiences made here, oldest first.
     const libraryScenes = useMemo(
@@ -505,7 +953,17 @@ export const SoundscapePage = () => {
     const storm = stormPosition(settings)
     const stormStage = stageFor(STORM.stages, storm.position)
 
-    // --- Saving ----------------------------------------------------------------
+    // What's on the deck now: a saved scene (with its key), a built-in one, or a custom mix.
+    const libraryMatch = signedIn
+        ? libraryScenes.find(({ scene }) => sameSettings(settings, scene.settings))
+        : undefined
+    const sceneName =
+        libraryMatch?.scene.name ??
+        SCENES.find((s) => sameSettings(settings, s.settings))?.name ??
+        (signedIn ? undefined : localSaved.find((s) => sameSettings(settings, s.settings))?.name)
+    const title = sceneName ?? 'Custom mix'
+
+    // --- Saving ------------------------------------------------------------------
 
     const entryFields = (sceneSettings: SoundscapeSettings) => {
         const data: SceneEntryData = { tool: 'sounds', settings: sceneSettings }
@@ -519,8 +977,11 @@ export const SoundscapePage = () => {
     // Saving under a name you already used updates that scene and keeps its key.
     const saveToLibrary = async (name: string, sceneSettings: SoundscapeSettings) => {
         const existing = libraryScenes.find(({ row }) => sameName(row.name, name))?.row
-        if (existing) return { row: await library.update(existing.id, entryFields(sceneSettings)), updated: true }
-        return { row: await library.add({ category: 'A', name, ...entryFields(sceneSettings) }), updated: false }
+        if (existing) {
+            const previous = { description: existing.description, tags: existing.tags, data: existing.data }
+            return { row: await library.update(existing.id, entryFields(sceneSettings)), previous }
+        }
+        return { row: await library.add({ category: 'A', name, ...entryFields(sceneSettings) }), previous: null }
     }
 
     const saveScene = async (e: React.FormEvent) => {
@@ -529,20 +990,47 @@ export const SoundscapePage = () => {
         if (!name) return
         if (!signedIn) {
             // Same name replaces the old one, so you can update a scene.
+            const previous = localSaved.find((s) => s.name === name) ?? null
             setLocalSaved((list) => [...list.filter((s) => s.name !== name), { name, settings }])
+            setJustSaved({ where: 'browser', name, previous })
+            setAnnounce(`Saved ${name} in this browser`)
             setSaveName(null)
             return
         }
         setSaving(true)
         setSaveError(null)
         try {
-            const { row, updated } = await saveToLibrary(name, settings)
-            setAnnounce(`${updated ? 'Updated' : 'Saved as'} ${keyAccessibleName(toKeyedEntry(row))}`)
+            const { row, previous } = await saveToLibrary(name, settings)
+            setJustSaved({ where: 'library', row, previous })
+            setAnnounce(`${previous ? 'Updated' : 'Saved as'} ${keyAccessibleName(toKeyedEntry(row))}`)
             setSaveName(null)
         } catch (err) {
-            setSaveError(`Couldn't save the scene: ${(err as Error).message}`)
+            setSaveError(`Couldn't save the mix: ${(err as Error).message}`)
         } finally {
             setSaving(false)
+        }
+    }
+
+    const undoSave = async () => {
+        if (!justSaved) return
+        if (justSaved.where === 'browser') {
+            const { name, previous } = justSaved
+            setLocalSaved((list) => [...list.filter((s) => s.name !== name), ...(previous ? [previous] : [])])
+            setJustSaved(null)
+            setAnnounce('Save undone')
+            return
+        }
+        setUndoing(true)
+        try {
+            const { row, previous } = justSaved
+            if (previous) await library.update(row.id, previous)
+            else await library.remove(row.id)
+            setJustSaved(null)
+            setAnnounce('Save undone')
+        } catch (err) {
+            setSaveError(`Couldn't undo: ${(err as Error).message}`)
+        } finally {
+            setUndoing(false)
         }
     }
 
@@ -569,76 +1057,218 @@ export const SoundscapePage = () => {
         setAnnounce(`Added ${localSaved.length - left.length} scenes to the library`)
     }
 
-    // --- Rendering ---------------------------------------------------------------
+    // --- What the display says ----------------------------------------------------
 
-    const sceneButton = (scene: Scene) => (
-        <SceneButton
-            type="button"
-            $active={sameSettings(settings, scene.settings)}
-            aria-pressed={sameSettings(settings, scene.settings)}
-            onClick={() => setSettings(scene.settings)}
-        >
-            {scene.name}
-            <SceneMeta>{describeScene(scene.settings)}</SceneMeta>
-        </SceneButton>
+    const playingNames = EFFECTS.filter((fx) => sound.playing[fx.key]).map((fx) => fx.label)
+    const failedLabels = sound.failedKeys.map((k) => elementDef(k).label)
+    const missing = EFFECTS.filter((fx) => sound.missingEffects.includes(fx.key))
+    const devHint = import.meta.env.DEV ? ' The test sounds aren’t in git: run scripts/fetch-poc-sounds.sh.' : ''
+
+    const displayState = ((): DisplayState | null => {
+        if (justSaved) {
+            const saved: DisplayState =
+                justSaved.where === 'library'
+                    ? {
+                          title: `${justSaved.previous ? 'Updated' : 'Saved as'} ${keyCode(
+                              toKeyedEntry(justSaved.row)
+                          )} · ${justSaved.row.name}`,
+                          line: 'It’s in your scenes and your library.',
+                      }
+                    : { title: `Saved · ${justSaved.name}`, line: 'It’s in your scenes, in this browser.' }
+            return { ...saved, action: { label: 'Undo', onClick: undoSave, disabled: undoing } }
+        }
+        if (status.kind === 'error')
+            return {
+                tone: 'error',
+                title: 'Sound couldn’t start',
+                line: `Check your connection, then try again. Your mix is kept.${devHint}`,
+                action: { label: 'Try again', onClick: sound.play },
+            }
+        if (!online)
+            return {
+                tone: 'error',
+                title: 'You’re offline',
+                line: 'What’s playing keeps going. Sounds you haven’t used yet can’t load until you’re back.',
+            }
+        if (failedLabels.length > 0)
+            return {
+                tone: 'error',
+                title: `${listWords(failedLabels)} couldn’t load`,
+                line: `Everything else is playing. ${listWords(failedLabels)} will be silent until ${
+                    failedLabels.length === 1 ? 'it loads' : 'they load'
+                }.${devHint}`,
+                action: { label: 'Try again', onClick: sound.retry },
+            }
+        if (missing.length > 0) {
+            const fx = missing[0]
+            return {
+                tone: 'error',
+                title: `${fx.label} is unavailable`,
+                line: `The ${fx.label} sound didn’t download. Pressing ${fx.shortcut} does nothing until it’s back.${devHint}`,
+                action: { label: 'Try again', onClick: sound.retry },
+            }
+        }
+        if (sound.loadError)
+            return {
+                tone: 'error',
+                title: 'A sound couldn’t load',
+                line: `Everything else is playing.${devHint}`,
+                action: { label: 'Try again', onClick: sound.retry },
+            }
+        if (status.kind === 'loading')
+            return {
+                title: status.total ? `Loading sounds · ${status.loaded} of ${status.total}` : 'Loading sounds',
+                line: 'Sounds download the first time. Effects wait until the mix is ready.',
+                action: { label: 'Cancel', onClick: sound.stop },
+            }
+        if (status.kind === 'paused')
+            return {
+                title: `${title} · paused`,
+                line: `Paused at ${clock(sound.elapsed)}. Effects are off while paused.`,
+            }
+        if (status.kind === 'idle')
+            return {
+                title: 'Pick a scene, or press Play',
+                line: `${sceneName ?? 'Your mix'} is ready to go. Keys 1–0 play effects once sound is on.`,
+            }
+        return null
+    })()
+
+    const nowLine = [
+        CONTEXTS[settings.context].label,
+        ...(sceneName ? [] : [`near ${stormStage}`]),
+        ...(playingNames.length ? [`${listWords(playingNames)} playing`] : []),
+    ].join(' · ')
+
+    const showClock = running || status.kind === 'paused'
+
+    const keyChip = libraryMatch && <KeyedLink entry={toKeyedEntry(libraryMatch.row)} dense />
+
+    const screenText = (
+        <ScreenText $tone={displayState?.tone}>
+            <strong>{displayState?.title ?? title}</strong>
+            <span>{displayState?.line ?? nowLine}</span>
+        </ScreenText>
     )
 
-    const elementSlider = (key: ElementKey) => {
+    const screenAction = displayState?.action && (
+        <TextButton onClick={displayState.action.onClick} disabled={displayState.action.disabled}>
+            {displayState.action.label}
+        </TextButton>
+    )
+
+    // --- Controls ---------------------------------------------------------------
+
+    const playLabel = running ? 'Pause' : status.kind === 'loading' ? 'Loading' : 'Play'
+
+    const overallKnob = (size: number) => (
+        <Knob
+            labelledBy="overall-label"
+            value={storm.position}
+            onChange={(v) => update(stormSettings(v))}
+            valueText={storm.custom ? `Custom mix, near ${stormStage}` : stormStage}
+            size={size}
+        />
+    )
+
+    const elementIcon = (key: ElementKey, size = 16) => {
+        const Icon = ELEMENT_ICON[key]
+        const colour = elementDef(key).group === 'Weather' ? 'var(--tm-deck-sky)' : 'var(--tm-on-plum-muted)'
+        return <Icon size={size} aria-hidden style={{ color: colour, flex: 'none' }} />
+    }
+
+    const strip = (key: ElementKey) => {
         const el = elementDef(key)
         const value = settings[key]
         const stage = stageFor(el.stages, value)
-        const loading = loadingKeys.includes(key)
+        const lit = running && !sound.failedKeys.includes(key) ? Math.round(value * METER_SEGMENTS) : 0
+        const loading = sound.loadingKeys.includes(key)
         return (
-            <ElementControl key={key}>
-                <ElementHeader>
-                    <ElementName htmlFor={`el-${key}`}>{el.label}</ElementName>
-                    <StageNow>
-                        {loading && <StormHint>loading… </StormHint>}
-                        {stage}
-                    </StageNow>
-                </ElementHeader>
-                <Range
-                    id={`el-${key}`}
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(value * 100)}
-                    aria-valuetext={stage}
-                    onChange={(e) => update({ [key]: Number(e.target.value) / 100 })}
-                />
-                <StageScale aria-hidden>
-                    {el.stages.map((s) => (
-                        <span key={s.label} style={{ left: `${s.at * 100}%` }}>
-                            {s.label}
-                        </span>
-                    ))}
-                </StageScale>
-            </ElementControl>
+            <Strip key={key}>
+                <StripName htmlFor={`el-${key}`}>
+                    {elementIcon(key)}
+                    {el.label}
+                </StripName>
+                <FaderBay>
+                    <Ticks aria-hidden>
+                        {el.stages.map((s) => (
+                            <span key={s.label} />
+                        ))}
+                    </Ticks>
+                    <VerticalFader
+                        id={`el-${key}`}
+                        min={0}
+                        max={100}
+                        value={Math.round(value * 100)}
+                        aria-valuetext={stage}
+                        onChange={(e) => update({ [key]: Number(e.target.value) / 100 })}
+                    />
+                    <Meter aria-hidden>
+                        {Array.from({ length: METER_SEGMENTS }, (_, i) => (
+                            <Segment key={i} $on={i < lit} />
+                        ))}
+                    </Meter>
+                </FaderBay>
+                <Readout aria-hidden>{loading ? 'Loading…' : stage}</Readout>
+            </Strip>
         )
     }
 
-    const buttonLabel =
-        status.kind === 'playing'
-            ? 'Pause'
-            : status.kind === 'loading'
-            ? `Loading sounds… ${status.total ? `${status.loaded}/${status.total}` : ''}`
-            : status.kind === 'paused'
-            ? 'Resume'
-            : 'Start soundscape'
-
-    const saveTile =
-        saveName === null ? (
-            <SaveCard
-                type="button"
-                onClick={() => setSaveName(`My scene ${(signedIn ? libraryScenes : localSaved).length + 1}`)}
+    const scenePad = (scene: Scene, options: { code?: string; compact?: boolean } = {}) => {
+        const active = sameSettings(settings, scene.settings)
+        const Icon = CONTEXT_ICON[scene.settings.context]
+        const PadComponent = options.compact ? PhoneScenePad : ScenePad
+        return (
+            <PadComponent
+                $lit={active}
+                aria-pressed={active}
+                aria-label={options.code ? `${options.code} ${scene.name}` : undefined}
+                title={describeScene(scene.settings)}
+                onClick={() => setSettings(scene.settings)}
             >
-                + Save current mix
-                <SceneMeta>{describeScene(settings)}</SceneMeta>
-            </SaveCard>
+                {options.code ? (
+                    <PadKey aria-hidden>{options.code}</PadKey>
+                ) : (
+                    <PadIcon aria-hidden style={{ color: active ? 'inherit' : 'var(--tm-on-plum-muted)' }}>
+                        <Icon size={16} />
+                    </PadIcon>
+                )}
+                <PadName>{scene.name}</PadName>
+            </PadComponent>
+        )
+    }
+
+    const savedPads = (compact: boolean) =>
+        signedIn
+            ? libraryScenes.map(({ row, scene }) => (
+                  <SavedSlot key={row.id}>{scenePad(scene, { code: keyCode(toKeyedEntry(row)), compact })}</SavedSlot>
+              ))
+            : localSaved.map((scene) => (
+                  <SavedSlot key={scene.name}>
+                      {scenePad(scene, { compact })}
+                      <DeleteSaved
+                          aria-label={`Delete ${scene.name}`}
+                          title="Delete"
+                          onClick={() => setLocalSaved((list) => list.filter((s) => s.name !== scene.name))}
+                      >
+                          <X size={16} aria-hidden />
+                      </DeleteSaved>
+                  </SavedSlot>
+              ))
+
+    const saveControl =
+        saveName === null ? (
+            <SaveTile
+                onClick={() => setSaveName(`My mix ${(signedIn ? libraryScenes : localSaved).length + 1}`)}
+                style={phone ? { height: 60 } : undefined}
+            >
+                <Save size={18} aria-hidden />
+                Save this mix
+            </SaveTile>
         ) : (
             <SaveForm onSubmit={saveScene}>
                 <input
-                    aria-label="Scene name"
+                    aria-label="Name for this mix"
                     value={saveName}
                     maxLength={60}
                     ref={nameInput}
@@ -646,215 +1276,387 @@ export const SoundscapePage = () => {
                     onChange={(e) => setSaveName(e.target.value)}
                     onKeyDown={(e) => e.key === 'Escape' && setSaveName(null)}
                 />
-                <Button type="submit" disabled={!saveName.trim() || saving}>
+                <Pad
+                    $lit
+                    disabled={!saveName.trim() || saving}
+                    onClick={() => nameInput.current?.form?.requestSubmit()}
+                >
                     {saving ? 'Saving…' : 'Save'}
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => setSaveName(null)}>
-                    Cancel
-                </Button>
+                </Pad>
+                <TextButton onClick={() => setSaveName(null)}>Cancel</TextButton>
             </SaveForm>
         )
 
-    const soundsMissing = (message: string) => (
-        <Notice tone="error">
-            {message}. The POC sounds aren&apos;t in git; run <code>scripts/fetch-poc-sounds.sh</code> to download them.
-        </Notice>
+    const sceneNotices = (
+        <>
+            {showImport && (
+                <DisplayNotice style={{ margin: '0 0 12px' }}>
+                    <div>
+                        <strong>
+                            {localSaved.length === 1 ? 'One mix is' : `${localSaved.length} mixes are`} saved only in
+                            this browser.
+                        </strong>{' '}
+                        Add {localSaved.length === 1 ? 'it' : 'them'} to {campaign?.name ?? 'your campaign'} so{' '}
+                        {localSaved.length === 1 ? 'it gets a key' : 'each gets a key'}.
+                    </div>
+                    <TextButton onClick={importLocal} disabled={importing}>
+                        {importing ? 'Adding…' : 'Add to library'}
+                    </TextButton>
+                    <TextButton onClick={() => setImportHidden(true)} disabled={importing}>
+                        Not now
+                    </TextButton>
+                </DisplayNotice>
+            )}
+            {saveError && (
+                <DisplayNotice $tone="error" role="alert" style={{ margin: '0 0 12px' }}>
+                    <div>{saveError}</div>
+                </DisplayNotice>
+            )}
+            {openError && (
+                <DisplayNotice $tone="error" style={{ margin: '0 0 12px' }}>
+                    <div>{openError}</div>
+                </DisplayNotice>
+            )}
+        </>
     )
 
-    return (
-        <WorkArea>
-            <PageHeader
-                title="Soundscape"
-                description="Set the weather and where you are. The mixing happens behind the scenes."
-                actions={
-                    <Transport>
-                        <VolumeLabel>
-                            Volume
-                            <Range
-                                type="range"
-                                min={0}
-                                max={1}
-                                step={0.01}
-                                value={volume}
-                                onChange={(e) => setVolume(Number(e.target.value))}
-                                style={{ width: 120 }}
-                            />
-                        </VolumeLabel>
-                        <Button
-                            variant={running ? 'ghost' : 'primary'}
-                            onClick={toggle}
-                            disabled={status.kind === 'loading'}
-                            aria-live="polite"
-                        >
-                            {buttonLabel}
-                        </Button>
-                    </Transport>
-                }
-            />
+    const where = (Container: React.ElementType, PadComponent: typeof WherePad) => (
+        <RadioPads<ContextKey>
+            label="Where"
+            value={settings.context}
+            options={CONTEXT_KEYS}
+            onChange={(context) => update({ context })}
+            container={Container}
+            renderPad={(key, { ref, ...props }) => {
+                const Icon = CONTEXT_ICON[key]
+                return (
+                    <PadComponent key={key} ref={ref} title={CONTEXTS[key].description} {...props}>
+                        <span>
+                            <Icon size={18} aria-hidden />
+                            {phone && key === 'roof' ? 'Roof' : CONTEXTS[key].label}
+                        </span>
+                    </PadComponent>
+                )
+            }}
+        />
+    )
 
-            <span className="ds-sr-only" role="status">
-                {announce}
-            </span>
-
-            {openError && <Notice tone="error">{openError}</Notice>}
-            {status.kind === 'error' && soundsMissing(status.message)}
-            {loadError && soundsMissing(loadError)}
-
-            {showImport && (
-                <Panel aria-labelledby="import-heading">
-                    <PanelHeader title="Scenes saved in this browser" id="import-heading" />
-                    <Hint style={{ marginBottom: 'var(--tm-space-md)' }}>
-                        {localSaved.length === 1 ? 'One scene is' : `${localSaved.length} scenes are`} saved only in
-                        this browser: {localSaved.map((s) => s.name).join(', ')}. Add{' '}
-                        {localSaved.length === 1 ? 'it' : 'them'} to {campaign?.name ?? 'your campaign'} so{' '}
-                        {localSaved.length === 1 ? 'it gets a key' : 'each gets a key'} and{' '}
-                        {localSaved.length === 1 ? 'is' : 'are'} kept with your account. A scene with the same name as
-                        one in your library updates it.
-                    </Hint>
-                    <Transport>
-                        <Button onClick={importLocal} disabled={importing}>
-                            {importing ? 'Adding…' : 'Add to library'}
-                        </Button>
-                        <Button variant="ghost" onClick={() => setImportHidden(true)} disabled={importing}>
-                            Not now
-                        </Button>
-                    </Transport>
-                </Panel>
-            )}
-
-            <Section aria-labelledby="scenes-heading">
-                <SectionTitle id="scenes-heading">Scenes</SectionTitle>
-                <SceneGrid>
-                    {SCENES.map((scene) => (
-                        <Fragment key={scene.name}>{sceneButton(scene)}</Fragment>
-                    ))}
-                </SceneGrid>
-
-                <SubHeading id="saved-heading">{signedIn ? 'Your scenes, in your library' : 'Your scenes'}</SubHeading>
-                <SavedGrid role="group" aria-labelledby="saved-heading">
-                    {signedIn
-                        ? libraryScenes.map(({ row, scene }) => {
-                              const entry = toKeyedEntry(row)
-                              return (
-                                  <SceneKeyCard key={row.id}>
-                                      {sceneButton(scene)}
-                                      <KeyStub
-                                          to={entry.to}
-                                          aria-label={`${keyAccessibleName(entry)}, open in the library`}
-                                          title="Open in the library"
-                                      >
-                                          {keyCode(entry)}
-                                      </KeyStub>
-                                  </SceneKeyCard>
-                              )
-                          })
-                        : localSaved.map((scene) => (
-                              <SavedCard key={scene.name}>
-                                  {sceneButton(scene)}
-                                  <DeleteButton
-                                      type="button"
-                                      aria-label={`Delete scene ${scene.name}`}
-                                      title="Delete scene"
-                                      onClick={() => setLocalSaved((list) => list.filter((s) => s.name !== scene.name))}
-                                  >
-                                      ×
-                                  </DeleteButton>
-                              </SavedCard>
-                          ))}
-                    {saveTile}
-                </SavedGrid>
-                {saveError && <Notice tone="error">{saveError}</Notice>}
-                {!signedIn && (
-                    <Hint>
-                        Saved in this browser only. Sign in to keep scenes in your campaign library, each with its own
-                        key.
-                    </Hint>
+    const effectPad = (fx: Effect, compact: boolean) => {
+        const live = !!sound.playing[fx.key]
+        const unavailable = sound.missingEffects.includes(fx.key)
+        const Icon = EFFECT_ICON[fx.key] ?? Sparkles
+        const PadComponent = compact ? PhoneEffect : EffectPad
+        return (
+            <PadComponent
+                key={fx.key}
+                $live={live}
+                $edge={GROUP_COLOUR[fx.group]}
+                aria-keyshortcuts={fx.shortcut}
+                aria-pressed={live}
+                aria-label={live ? `Stop ${fx.label}` : undefined}
+                aria-disabled={unavailable || undefined}
+                disabled={!running}
+                onClick={() => !unavailable && sound.press(fx)}
+            >
+                <PadNumber aria-hidden>{fx.shortcut}</PadNumber>
+                <PadIcon aria-hidden style={{ color: live ? 'inherit' : GROUP_COLOUR[fx.group] }}>
+                    <Icon size={18} />
+                </PadIcon>
+                <PadName>
+                    {fx.label}
+                    {unavailable && <Unavailable>Unavailable</Unavailable>}
+                </PadName>
+                {live && (
+                    <Progress key={sound.playing[fx.key].id} $seconds={sound.playing[fx.key].seconds} aria-hidden />
                 )}
-            </Section>
+            </PadComponent>
+        )
+    }
 
-            <ToolColumns aside>
-                <Column>
-                    <Section aria-labelledby="where-heading">
-                        <SectionTitle id="where-heading">Where are you?</SectionTitle>
-                        <ToggleGroup
-                            value={settings.context}
-                            onChange={(v) => update({ context: v as ContextKey })}
-                            name="context"
+    const effectsHint = running
+        ? 'Tap a lit pad to stop it. Keys 1–0 play the pads, except while you’re typing.'
+        : 'Press Play to use effects. Keys 1–0 play the pads once sound is on.'
+
+    const statusRegion = (
+        <span className="ds-sr-only" role="status">
+            {announce}
+        </span>
+    )
+
+    // --- Phone --------------------------------------------------------------------
+
+    if (phone) {
+        return (
+            <DeckSurface>
+                {statusRegion}
+                <h1 className="ds-sr-only">Soundscape</h1>
+                <PhoneScreen>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                        {(keyChip || showClock) && (
+                            <PhoneMeta>
+                                {keyChip}
+                                {showClock && <Clock $live={running}>{clock(sound.elapsed)}</Clock>}
+                            </PhoneMeta>
+                        )}
+                        {screenText}
+                        {screenAction}
+                    </div>
+                    <PhoneTransport
+                        $live={running}
+                        $lit={!running}
+                        aria-label={playLabel}
+                        onClick={sound.toggle}
+                        disabled={status.kind === 'loading'}
+                    >
+                        {running ? <Pause size={20} aria-hidden /> : <Play size={20} aria-hidden />}
+                    </PhoneTransport>
+                    <PhoneTransport aria-label="Stop" onClick={sound.stop} disabled={status.kind === 'idle'}>
+                        <Square size={16} aria-hidden fill="currentColor" />
+                    </PhoneTransport>
+                </PhoneScreen>
+
+                <Tabs role="tablist" aria-label="Soundscape">
+                    {(['effects', 'scenes', 'mix'] as const).map((t) => (
+                        <Tab
+                            key={t}
+                            role="tab"
+                            id={`tab-${t}`}
+                            aria-selected={tab === t}
+                            aria-controls={`panel-${t}`}
+                            $lit={tab === t}
+                            onClick={() => setTab(t)}
                         >
-                            {CONTEXT_KEYS.map((key) => (
-                                <ToggleGroup.Item key={key} value={key}>
-                                    {CONTEXTS[key].label}
-                                </ToggleGroup.Item>
-                            ))}
-                        </ToggleGroup>
-                        <ContextDescription>{CONTEXTS[settings.context].description}</ContextDescription>
-                    </Section>
-
-                    {ELEMENT_GROUPS.map(({ group, heading }) => (
-                        <Section key={group} aria-labelledby={`${group}-heading`}>
-                            <SectionTitle id={`${group}-heading`}>{heading}</SectionTitle>
-                            {group === 'Weather' && (
-                                <StormControl>
-                                    <ElementHeader>
-                                        <ElementName htmlFor="el-storm">
-                                            {STORM.label} <StormHint>moves rain, wind and thunder together</StormHint>
-                                        </ElementName>
-                                        <StageNow>{storm.custom ? 'Custom mix' : stormStage}</StageNow>
-                                    </ElementHeader>
-                                    <Range
-                                        id="el-storm"
-                                        type="range"
-                                        min={0}
-                                        max={100}
-                                        value={Math.round(storm.position * 100)}
-                                        aria-valuetext={storm.custom ? `Custom mix, near ${stormStage}` : stormStage}
-                                        onChange={(e) => update(stormSettings(Number(e.target.value) / 100))}
-                                    />
-                                    <StageScale aria-hidden>
-                                        {STORM.stages.map((s) => (
-                                            <span key={s.label} style={{ left: `${s.at * 100}%` }}>
-                                                {s.label}
-                                            </span>
-                                        ))}
-                                    </StageScale>
-                                </StormControl>
-                            )}
-                            {ELEMENT_KEYS.filter((k) => elementDef(k).group === group).map(elementSlider)}
-                        </Section>
+                            {t === 'effects' ? 'Effects' : t === 'scenes' ? 'Scenes' : 'Mix'}
+                        </Tab>
                     ))}
-                </Column>
+                </Tabs>
 
-                <Section aria-labelledby="effects-heading">
-                    <SectionTitle id="effects-heading">Effects</SectionTitle>
-                    {!running && <Hint>Start the soundscape to play effects.</Hint>}
-                    {EFFECT_GROUPS.map((group) => (
-                        <EffectGroup key={group} role="group" aria-label={group}>
-                            <EffectGroupLabel aria-hidden>{group}</EffectGroupLabel>
-                            <EffectGrid>
-                                {EFFECTS.filter((fx) => fx.group === group).map((fx) => (
-                                    <EffectButton
-                                        key={fx.key}
-                                        type="button"
-                                        disabled={!running}
-                                        aria-keyshortcuts={fx.shortcut}
-                                        onClick={() => fire(fx)}
-                                    >
-                                        {fx.label}
-                                        <Kbd aria-hidden>{fx.shortcut}</Kbd>
-                                        {playing[fx.key] && (
-                                            <Progress
-                                                key={playing[fx.key].id}
-                                                $seconds={playing[fx.key].seconds}
-                                                aria-hidden
-                                            />
-                                        )}
-                                    </EffectButton>
+                <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+                    {tab === 'effects' && (
+                        <>
+                            <PhoneEffects>
+                                {EFFECTS.map((fx) => effectPad(fx, true))}
+                                <PhoneEffect
+                                    onClick={sound.stopAllEffects}
+                                    disabled={playingNames.length === 0}
+                                    $edge="var(--tm-deck-live)"
+                                >
+                                    <PadIcon aria-hidden>
+                                        <Square size={14} fill="currentColor" />
+                                    </PadIcon>
+                                    <PadName>Stop all</PadName>
+                                </PhoneEffect>
+                            </PhoneEffects>
+                            <Hint>{running ? 'Tap a lit pad to stop it.' : 'Press Play to use effects.'}</Hint>
+                        </>
+                    )}
+
+                    {tab === 'scenes' && (
+                        <Stack>
+                            <PhoneOverall>
+                                {overallKnob(56)}
+                                <div>
+                                    <OverallLabel id="overall-label">
+                                        Overall weather · {storm.custom ? `near ${stormStage}` : stormStage}
+                                    </OverallLabel>
+                                    <Small style={{ display: 'block' }}>Moves rain, wind and thunder together</Small>
+                                </div>
+                            </PhoneOverall>
+                            {where(PhoneWhere, PhoneWherePad)}
+                            {sceneNotices}
+                            <PhoneScenes>
+                                {SCENES.map((scene) => (
+                                    <React.Fragment key={scene.name}>
+                                        {scenePad(scene, { compact: true })}
+                                    </React.Fragment>
                                 ))}
-                            </EffectGrid>
-                        </EffectGroup>
-                    ))}
-                </Section>
-            </ToolColumns>
-        </WorkArea>
+                                {savedPads(true)}
+                                {saveControl}
+                            </PhoneScenes>
+                        </Stack>
+                    )}
+
+                    {tab === 'mix' && (
+                        <Stack>
+                            {ELEMENT_KEYS.map((key) => {
+                                const el = elementDef(key)
+                                const stage = stageFor(el.stages, settings[key])
+                                return (
+                                    <MixRow key={key}>
+                                        <StripName htmlFor={`mix-${key}`}>
+                                            {elementIcon(key)}
+                                            {el.label}
+                                        </StripName>
+                                        <HorizontalFader
+                                            id={`mix-${key}`}
+                                            min={0}
+                                            max={100}
+                                            value={Math.round(settings[key] * 100)}
+                                            aria-valuetext={stage}
+                                            onChange={(e) => update({ [key]: Number(e.target.value) / 100 })}
+                                        />
+                                        <output htmlFor={`mix-${key}`}>{stage}</output>
+                                    </MixRow>
+                                )
+                            })}
+                            <MixRow>
+                                <StripName as="span" id="phone-volume">
+                                    Volume
+                                </StripName>
+                                <HorizontalFader
+                                    aria-labelledby="phone-volume"
+                                    min={0}
+                                    max={1}
+                                    step={0.01}
+                                    value={sound.volume}
+                                    aria-valuetext={`${Math.round(sound.volume * 100)} percent`}
+                                    onChange={(e) => sound.setVolume(Number(e.target.value))}
+                                />
+                                <output>{Math.round(sound.volume * 100)}%</output>
+                            </MixRow>
+                        </Stack>
+                    )}
+                </div>
+            </DeckSurface>
+        )
+    }
+
+    // --- Tablet and desktop ------------------------------------------------------
+
+    return (
+        <DeckSurface>
+            {statusRegion}
+            <TopRow>
+                <TitleBlock>
+                    <DeckTitle title="Soundscape" />
+                    <p>Pads for the table</p>
+                </TitleBlock>
+
+                <Screen>
+                    {keyChip && <KeySlot>{keyChip}</KeySlot>}
+                    {screenText}
+                    {screenAction}
+                    {showClock && (
+                        <Clock $live={running} aria-label={`Playing for ${clock(sound.elapsed)}`}>
+                            {clock(sound.elapsed)}
+                        </Clock>
+                    )}
+                </Screen>
+
+                <VolumeBlock>
+                    <Knob
+                        label="Volume"
+                        light
+                        dotColour="var(--tm-deck-selected)"
+                        value={sound.volume}
+                        onChange={sound.setVolume}
+                        valueText={`${Math.round(sound.volume * 100)} percent`}
+                    />
+                    <span aria-hidden>Volume</span>
+                </VolumeBlock>
+
+                <Transport>
+                    <TransportPad
+                        $live={running}
+                        $lit={!running}
+                        onClick={sound.toggle}
+                        disabled={status.kind === 'loading'}
+                    >
+                        <span>
+                            {running ? <Pause size={20} aria-hidden /> : <Play size={20} aria-hidden />}
+                            {playLabel}
+                        </span>
+                    </TransportPad>
+                    <TransportPad onClick={sound.stop} disabled={status.kind === 'idle'}>
+                        <span>
+                            <Square size={14} aria-hidden fill="currentColor" />
+                            Stop
+                        </span>
+                    </TransportPad>
+                </Transport>
+            </TopRow>
+
+            <Mixer as="section" aria-label="Mixer">
+                <OverallColumn>
+                    <OverallLabel id="overall-label">{STORM.label}</OverallLabel>
+                    {overallKnob(92)}
+                    <OverallText>
+                        <StageList aria-hidden>
+                            {STORM.stages.map((s) => (
+                                <li key={s.label} aria-current={!storm.custom && s.label === stormStage}>
+                                    {s.label}
+                                </li>
+                            ))}
+                        </StageList>
+                        <Small>Moves rain, wind and thunder together</Small>
+                        <Readout aria-hidden>{storm.custom ? 'Custom mix' : stormStage}</Readout>
+                    </OverallText>
+                </OverallColumn>
+                {ELEMENT_GROUPS.map((group) => (
+                    <ChannelGroup key={group} role="group" aria-labelledby={`group-${group}`}>
+                        <GroupHeader>
+                            <GroupLabel id={`group-${group}`}>{group}</GroupLabel>
+                            {group === 'Weather' && !storm.custom && (
+                                <Linked>
+                                    <Link2 size={14} aria-hidden />
+                                    Linked to Overall weather
+                                </Linked>
+                            )}
+                        </GroupHeader>
+                        <Strips>{ELEMENT_KEYS.filter((k) => elementDef(k).group === group).map(strip)}</Strips>
+                    </ChannelGroup>
+                ))}
+            </Mixer>
+
+            <Lower>
+                <Area $area="scenes" aria-labelledby="scenes-label">
+                    <AreaHeader>
+                        <WellLabel id="scenes-label">Scenes</WellLabel>
+                    </AreaHeader>
+                    {sceneNotices}
+                    <SceneGrid>
+                        {SCENES.map((scene) => (
+                            <React.Fragment key={scene.name}>{scenePad(scene)}</React.Fragment>
+                        ))}
+                        {savedPads(false)}
+                        {saveControl}
+                    </SceneGrid>
+                    {!signedIn && (
+                        <Hint>Saved in this browser only. Sign in to keep mixes in your library, each with a key.</Hint>
+                    )}
+                </Area>
+
+                <Area $area="where" aria-labelledby="where-label">
+                    <AreaHeader>
+                        <WellLabel id="where-label">Where</WellLabel>
+                    </AreaHeader>
+                    {where(WhereColumn, WherePad)}
+                </Area>
+
+                <Area $area="effects" aria-labelledby="effects-label">
+                    <AreaHeader>
+                        <WellLabel id="effects-label">Effects</WellLabel>
+                        {EFFECT_GROUPS.map((group) => (
+                            <Legend key={group} style={{ '--dot': GROUP_COLOUR[group] } as React.CSSProperties}>
+                                {group}
+                            </Legend>
+                        ))}
+                        <Spacer />
+                        <Pad
+                            $edge="var(--tm-deck-live)"
+                            onClick={sound.stopAllEffects}
+                            disabled={playingNames.length === 0}
+                        >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <Square size={12} aria-hidden fill="currentColor" />
+                                Stop all
+                            </span>
+                        </Pad>
+                    </AreaHeader>
+                    <EffectGrid>{EFFECTS.map((fx) => effectPad(fx, false))}</EffectGrid>
+                    <Hint>{effectsHint}</Hint>
+                </Area>
+            </Lower>
+        </DeckSurface>
     )
 }
