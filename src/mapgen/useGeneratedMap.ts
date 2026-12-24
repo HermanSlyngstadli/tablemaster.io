@@ -4,7 +4,8 @@ import { generateMap, MapConfig, MapModel } from './generate'
 import { createLayerPipeline, MapLayers } from './layers'
 import { RenderOptions } from './renderOptions'
 import { MapEdits } from './politics'
-import type { MapRequest, MapResponse, SentModel } from './mapWorker'
+import type { MapRequest, MapResponse, SentModel, TileRequest } from './mapWorker'
+import { paintRegion, TerrainImage, TerrainRegion } from './terrainImage'
 
 /*
  * The map for a set of dials, worked out in a worker (mapWorker.ts) so the
@@ -21,6 +22,11 @@ export type GeneratedMap = {
     /** The options this map was made with, which may trail the ones asked for. */
     options: RenderOptions
     generating: boolean
+    /**
+     * Paints part of the shown map sharper, in the worker. Resolves with
+     * null if the map changes first; a newer request replaces an older one.
+     */
+    paintTile: (region: TerrainRegion) => Promise<TerrainImage | null>
 }
 
 type Inputs = { config: MapConfig; options: RenderOptions; edits: MapEdits; keptCells: ReadonlySet<number> }
@@ -69,6 +75,8 @@ export function useGeneratedMap(
     })
 
     const worker = useRef<Worker | null>(null)
+    const tile = useRef<{ id: number; resolve: (image: TerrainImage | null) => void } | null>(null)
+    const tileCount = useRef(0)
     const asked = useRef({ id: 0, inputs })
     const shownId = useRef(0)
 
@@ -77,6 +85,13 @@ export function useGeneratedMap(
         worker.current = w
         w.onmessage = (e: MessageEvent<MapResponse>) => {
             const answer = e.data
+            if ('tileId' in answer) {
+                const waiting = tile.current
+                if (!waiting || waiting.id !== answer.tileId) return
+                tile.current = null
+                waiting.resolve(answer.forId === shownId.current ? answer.image : null)
+                return
+            }
             const current = asked.current
             if ('error' in answer) {
                 // Not expected; make the map here rather than leave an old one up.
@@ -104,6 +119,8 @@ export function useGeneratedMap(
         return () => {
             w.terminate()
             worker.current = null
+            tile.current?.resolve(null)
+            tile.current = null
         }
     }, [])
 
@@ -129,5 +146,25 @@ export function useGeneratedMap(
         }
     }, [config, options, edits, keptCells])
 
-    return shown
+    const paintTile = useRef((region: TerrainRegion): Promise<TerrainImage | null> => {
+        tile.current?.resolve(null)
+        const w = worker.current
+        const held = store.current
+        if (!w) {
+            // No worker (it failed to start): paint here.
+            if (!held) return Promise.resolve(null)
+            const { model, layers } = held
+            return Promise.resolve(
+                paintRegion(model, layers.climate, layers.lakeCells, asked.current.inputs.options.showBiomes, layers.shore, region)
+            )
+        }
+        return new Promise((resolve) => {
+            const id = ++tileCount.current
+            tile.current = { id, resolve }
+            const message: TileRequest = { kind: 'tile', tileId: id, forId: shownId.current, region }
+            w.postMessage(message)
+        })
+    }).current
+
+    return { ...shown, paintTile }
 }

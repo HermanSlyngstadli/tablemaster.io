@@ -22,6 +22,8 @@ const ShopPage = lazy(() => import('./pages/ShopPage').then((m) => ({ default: m
 const MakonosMap = lazy(() => import('./pages/MakonosMap').then((m) => ({ default: m.MakonosMap })))
 const AnkrealMap = lazy(() => import('./pages/AnkrealMap').then((m) => ({ default: m.AnkrealMap })))
 const PirateMap = lazy(() => import('./pages/PirateMap').then((m) => ({ default: m.PirateMap })))
+const MakonosStandardMap = lazy(() => import('./pages/StandardMap').then((m) => ({ default: m.MakonosStandardMap })))
+const PiratStandardMap = lazy(() => import('./pages/StandardMap').then((m) => ({ default: m.PiratStandardMap })))
 const MapUploadPage = lazy(() => import('./pages/MapUploadPage').then((m) => ({ default: m.MapUploadPage })))
 const MapViewPage = lazy(() => import('./pages/MapViewPage').then((m) => ({ default: m.MapViewPage })))
 const FantasyMap = lazy(() => import('./pages/FantasyMap').then((m) => ({ default: m.FantasyMap })))
@@ -170,18 +172,15 @@ const router = createBrowserRouter([
     // Run mode fills the window at night, without the frame.
     { path: '/run', element: <RunPage /> },
     { path: '/run/:number', element: <RunPage /> },
-    // The prepared Leaflet maps fill the whole window, without the frame.
-    {
-        path: '/map/makonos',
-        element: <MakonosMap />,
-    },
+    // The prepared maps fill the whole window, without the frame: Makonos and
+    // Pirat remade as Voronoi maps, their drawings in Leaflet behind /drawn.
+    { path: '/map/makonos', element: <MakonosStandardMap /> },
+    { path: '/map/makonos/drawn', element: <MakonosMap /> },
+    { path: '/map/pirat', element: <PiratStandardMap /> },
+    { path: '/map/pirat/drawn', element: <PirateMap /> },
     {
         path: '/map/ankreal',
         element: <AnkrealMap />,
-    },
-    {
-        path: '/map/pirat',
-        element: <PirateMap />,
     },
 ], {
     future: {
@@ -198,8 +197,10 @@ const PAGE_TITLES: [RegExp, string][] = [
     [/^\/sessions/, 'Sessions'],
     [/^\/campaigns/, 'Campaigns'],
     [/^\/name-generator/, 'Name generator'],
+    [/^\/map\/makonos\/drawn/, 'Makonos map, drawn'],
     [/^\/map\/makonos/, 'Makonos map'],
     [/^\/map\/ankreal/, 'Ankreal map'],
+    [/^\/map\/pirat\/drawn/, 'Pirat map, drawn'],
     [/^\/map\/pirat/, 'Pirat map'],
     [/^\/map\/fantasy/, 'Map generator'],
     [/^\/map\/upload/, 'Upload a map'],

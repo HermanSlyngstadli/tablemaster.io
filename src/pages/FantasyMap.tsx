@@ -111,10 +111,11 @@ const TIER_LABEL = { city: 'City', town: 'Town', village: 'Village' } as const
 const isMapEntry = (row: LibraryRow) => (row.data as { tool?: string } | null)?.tool === 'maps'
 
 // Saved settings over today's defaults, so a map saved before a new dial existed still opens.
+// A map saved before there were generator versions was made by version 1, and stays so.
 const readEntry = (row: LibraryRow) => {
     const data = row.data as Partial<MapEntryData>
     return {
-        config: { ...defaultMapConfig, ...data.config },
+        config: { ...defaultMapConfig, generatorVersion: 1 as const, ...data.config },
         render: { ...defaultRenderOptions, ...data.render },
         places: Array.isArray(data.places) ? data.places : [],
         edits: data.edits && typeof data.edits === 'object' ? data.edits : {},
@@ -200,6 +201,7 @@ const LAYERS: { key: keyof RenderOptions; label: string }[] = [
     { key: 'showRegions', label: 'Cultures' },
     { key: 'showPois', label: 'Places of interest' },
     { key: 'showCellBorders', label: 'Cell borders' },
+    { key: 'showHexGrid', label: 'Hex grid' },
 ]
 
 const HISTORY = 20
@@ -1701,7 +1703,7 @@ export const FantasyMap = () => {
                 </SeedRow>
                 <TextButton
                     onClick={() => {
-                        setConfig((c) => ({ ...defaultMapConfig, seed: c.seed }))
+                        setConfig((c) => ({ ...defaultMapConfig, seed: c.seed, generatorVersion: c.generatorVersion }))
                         setRenderOptions((r) => ({ ...defaultRenderOptions, peopleSeed: r.peopleSeed }))
                     }}
                     style={{ alignSelf: 'flex-start' }}
@@ -1874,6 +1876,7 @@ export const FantasyMap = () => {
             renderOptions={map.options}
             layers={layers}
             generating={map.generating}
+            paintTile={map.paintTile}
             kingdomNames={kingdomNames}
             highlight={highlight}
             onPickArea={onPickArea}

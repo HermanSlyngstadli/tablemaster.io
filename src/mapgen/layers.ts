@@ -1,6 +1,7 @@
-import { MapModel } from './generate'
-import { computeWaterFlow, extractRivers, identifyLakes } from './hydrology'
-import { computeClimate, defaultClimateOptions } from './climate'
+import { latitudesOf, MapModel } from './generate'
+import { standardSettlements, standardSites } from './standardMaps'
+import { computeWaterFlow, extractRiverNetwork, extractRivers, identifyGridLakes, identifyLakes } from './hydrology'
+import { ClimateModel, ClimateModelV2, computeClimate, computeClimateV2, defaultClimateOptions } from './climate'
 import { pickSettlementSites, nameSettlements } from './settlements'
 import { generateRegions } from './regions'
 import { generateStates } from './states'
@@ -13,6 +14,7 @@ import { generateProvinces, provinceCountFor } from './provinces'
 import { applyEdits, editedBasis, MapEdits } from './politics'
 import { seededName } from './nameIdeas'
 import { smoothPath, traceCoastline } from './coastline'
+import { paintTerrain, traceShore } from './terrainImage'
 
 /*
  * Everything drawn on a map besides the terrain itself, derived from the
@@ -77,7 +79,8 @@ function layersFor(
     const rivers = memo(
         'rivers',
         () => {
-            const { graph, heights, config } = model
+            const { graph, heights, config, terrain } = model
+            if (terrain) return extractRiverNetwork(terrain, config.seaLevel, renderOptions.riverDensity, config.seed)
             return extractRivers(
                 graph,
                 heights,
@@ -97,7 +100,8 @@ function layersFor(
         'lakes',
         () => {
             if (!renderOptions.showLakes) return []
-            const { graph, heights, config } = model
+            const { graph, heights, config, terrain } = model
+            if (terrain) return identifyGridLakes(graph, terrain, renderOptions.riverDensity)
             return identifyLakes(
                 graph,
                 heights,
@@ -135,15 +139,19 @@ function layersFor(
     // Depends on rivers (for the moisture bonus) as well as the model —
     // still cheap (a BFS pass over land cells), so it's a redraw-time
     // derivation rather than something that reruns the terrain pipeline.
+    // Version 2 also says which land is above the trees and which is marsh.
     const climate = memo(
         'climate',
-        () => {
-            const { graph, heights, config } = model
-            return computeClimate(graph, heights, config.seaLevel, rivers, {
+        (): ClimateModel | ClimateModelV2 => {
+            const { graph, heights, config, terrain } = model
+            const options = {
                 ...defaultClimateOptions,
                 temperatureBias: renderOptions.temperatureBias,
                 moistureBias: renderOptions.moistureBias,
-            })
+                latitudes: latitudesOf(config),
+            }
+            if (terrain) return computeClimateV2(graph, heights, config.seaLevel, terrain, rivers, options)
+            return computeClimate(graph, heights, config.seaLevel, rivers, options)
         },
         [model, rivers, renderOptions.temperatureBias, renderOptions.moistureBias]
     )
@@ -156,6 +164,7 @@ function layersFor(
         'settlementSites',
         () => {
             const { graph, heights, config } = model
+            if (config.standard) return standardSites(config.standard, graph, heights, config.seaLevel)
             const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 104729)
             return pickSettlementSites(graph, heights, config.seaLevel, rivers, rng, {
                 count: renderOptions.settlementCount,
@@ -216,6 +225,7 @@ function layersFor(
         'baseSettlements',
         () => {
             const { config } = model
+            if (config.standard) return standardSettlements(settlementSites)
             const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 32452867)
             const stateStyles = states.states.map((s) => s.namingStyle)
             const regionStyles = regions.regions.map((r) => r.namingStyle)
@@ -348,8 +358,23 @@ function layersFor(
         [model, renderOptions.coastlineSmoothing]
     )
 
+    // The land drawn smooth over its cells (see terrainImage.ts): the picture, and the shore
+    // of the sea and lakes to match it.
+    const shore = memo(
+        'shore',
+        () => traceShore(model, lakeCells, renderOptions.coastlineSmoothing),
+        [model, lakeCells, renderOptions.coastlineSmoothing]
+    )
+    const terrainImage = memo(
+        'terrainImage',
+        () => paintTerrain(model, climate, lakeCells, renderOptions.showBiomes, shore),
+        [model, climate, lakeCells, shore, renderOptions.showBiomes]
+    )
+
     return {
         coastline,
+        terrainImage,
+        shore,
         flow,
         rivers,
         lakes,

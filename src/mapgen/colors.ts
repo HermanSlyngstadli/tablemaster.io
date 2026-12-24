@@ -3,6 +3,12 @@ import { Biome } from './climate'
 // Shared with river rendering — a river should read as the same water,
 // not a differently-colored stream, at the moment it meets the coast.
 export const SHALLOW_WATER_COLOR = '#4a90c4'
+export const LAKE_COLOR = '#2f6690'
+/** Version 2 water at the shore: the sea's edge, lakes and rivers are all this one colour. */
+export const WATER_COLOR_V2 = '#9bbecb'
+export const LAKE_COLOR_V2 = WATER_COLOR_V2
+/** Version 2 coast and river banks. */
+export const SHORE_COLOR_V2 = '#4d6c78'
 
 // The high end of the elevation range used to jump straight from highland
 // to a single flat gray at land >= 55 — a 25-unit-wide band (nearly a third
@@ -59,4 +65,35 @@ export function colorForBiomeCell(height: number, seaLevel: number, biome: Biome
     if (land >= 55) return ROCKY_SLOPE_COLOR
 
     return BIOME_COLORS[biome]
+}
+
+// --- Version 2 ---------------------------------------------------------------------
+
+/*
+ * Softer, atlas-like colours (from the map style mockup): the hillshade
+ * drawn over them carries the relief, so the fills stay pale. Above the trees
+ * the alpine bands take over: meadow, then bare rock, then snow.
+ */
+const BIOME_COLORS_V2: Record<Biome, string> = {
+    glacier: '#eceae4',
+    tundra: '#c9c4ad',
+    taiga: '#8c9e83',
+    steppe: '#d0c49a',
+    grassland: '#bcc58e',
+    temperateForest: '#8fa477',
+    temperateRainforest: '#76936b',
+    hotDesert: '#dfcc9f',
+    savanna: '#d1c38e',
+    tropicalForest: '#8fa66f',
+    tropicalRainforest: '#6f8f62',
+}
+const ALPINE_COLORS = ['', '#bdb891', '#a89d8e', '#f1efea']
+export const MARSH_COLOR = '#a3b293'
+
+export function colorForCellV2(height: number, seaLevel: number, biome: Biome, band: number, marsh: boolean): string {
+    if (height < seaLevel * 0.5) return '#5a86a0' // deep ocean
+    if (height < seaLevel) return '#6f99b0'
+    if (band) return ALPINE_COLORS[band]
+    if (marsh) return MARSH_COLOR
+    return BIOME_COLORS_V2[biome]
 }

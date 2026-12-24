@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'fs'
 import { createLayerPipeline, MapLayers } from '../../src/mapgen/layers'
 import { MapModel } from '../../src/mapgen/generate'
-import { Case, CASES, fingerprint, modelFor, modelFingerprint } from './cases'
+import { Case, CASES, fingerprint, modelFor, modelFingerprint, terrainFingerprints } from './cases'
 
 /*
  * Checks that every map stage gives exactly what it gave when the
@@ -21,7 +21,7 @@ const keptCells = (c: Case, layers: MapLayers) => new Set((c.kept ?? []).map((i)
 function run(c: Case, pipeline = createLayerPipeline(), model: MapModel = modelFor(c)) {
     const plain = pipeline(model, c.options, {}, new Set())
     const layers = pipeline(model, c.options, c.edits ?? {}, keptCells(c, plain))
-    const row: Record<string, string> = { model: modelFingerprint(model) }
+    const row: Record<string, string> = { model: modelFingerprint(model), ...terrainFingerprints(model) }
     for (const [key, value] of Object.entries(layers)) row[key] = fingerprint(value)
     return row
 }
