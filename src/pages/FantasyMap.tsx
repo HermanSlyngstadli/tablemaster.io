@@ -426,12 +426,20 @@ const Hint = styled(Overlay)`
     }
 `
 
+// Opens rightward from the ··· button: the card sits in the map's top left,
+// so a short title leaves too little room to its left. On phones the button
+// is at the screen's right edge, so there it opens leftward.
 const Menu = styled(Popover)`
     position: absolute;
     top: calc(100% + 6px);
-    right: 0;
+    left: 0;
     width: 240px;
     z-index: 6;
+
+    @media ${PHONE} {
+        left: auto;
+        right: 0;
+    }
 
     button {
         display: block;
