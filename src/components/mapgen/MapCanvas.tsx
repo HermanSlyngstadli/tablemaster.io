@@ -235,7 +235,7 @@ function clampTransform(
 }
 
 /** A kingdom or region picked on the map, drawn with an outline. */
-export type MapHighlight = { kind: 'kingdom' | 'province'; id: number }
+export type MapHighlight = { kind: 'kingdom' | 'province' | 'culture'; id: number }
 
 type MapCanvasProps = {
     model: MapModel
@@ -326,9 +326,14 @@ export const MapCanvas = ({
     // The picked kingdom's or region's outline.
     const highlightPaths = useMemo(() => {
         if (!highlight) return []
-        const owner = highlight.kind === 'kingdom' ? politics.owner : provinces.owner
+        const owner =
+            highlight.kind === 'kingdom'
+                ? politics.owner
+                : highlight.kind === 'province'
+                ? provinces.owner
+                : regions.owner
         return outline(model.graph, (cell) => owner[cell] === highlight.id)
-    }, [highlight, politics, provinces, model])
+    }, [highlight, politics, provinces, regions, model])
 
     // What a settlement is called on the map: its library name, if it has one.
     const placeEntry = (settlement: Settlement) => places?.get(placeKey(settlement.cell, settlement.name))
@@ -569,9 +574,10 @@ export const MapCanvas = ({
                     const screenY = (c.y / c.count) * transform.scale + transform.y
                     ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
                     ctx.lineWidth = 3
-                    ctx.strokeText(region.name, screenX, screenY)
+                    const label = politics.cultures[region.id]?.name ?? region.name
+                    ctx.strokeText(label, screenX, screenY)
                     ctx.fillStyle = 'rgba(35, 30, 20, 0.85)'
-                    ctx.fillText(region.name, screenX, screenY)
+                    ctx.fillText(label, screenX, screenY)
                 }
                 ctx.textAlign = 'start'
             }
@@ -945,7 +951,7 @@ export const MapCanvas = ({
                 {renderOptions.showRegions && regions.regions.length > 0 && (
                     <ul aria-label="Cultures">
                         {regions.regions.map((r) => (
-                            <li key={`r-${r.id}`}>{r.name}</li>
+                            <li key={`r-${r.id}`}>{politics.cultures[r.id]?.name ?? r.name}</li>
                         ))}
                     </ul>
                 )}

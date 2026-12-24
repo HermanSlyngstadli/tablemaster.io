@@ -4,8 +4,17 @@ import { Pencil, RefreshCw, Star, X } from 'lucide-react'
 import { Button } from '../Button'
 import { KeyedLink } from '../keys/KeyedLink'
 import { KeyedEntry } from '../keys/keys'
-import { NAMING_STYLES, NamingStyle, findNamingStyle } from '../../mapgen/naming'
-import { nameIdeas } from '../../mapgen/nameIdeas'
+import {
+    basisKey,
+    basisLabel,
+    basisPercents,
+    MAX_BASIS,
+    MAX_SHARE,
+    NameBasis,
+    nameIdeas,
+    sameBasis,
+} from '../../mapgen/nameIdeas'
+import { PLACES } from '../../names/sources'
 
 /*
  * The cards a confirmed map opens over its top right corner (design boards
@@ -177,24 +186,33 @@ const Actions = styled.div`
     }
 `
 
+/** "in the Norse style", or "from a mix of Norse and Arabian". */
+export const styleWords = (basis: NameBasis) => {
+    const parts = basisPercents(basis)
+    if (parts.length <= 1) return `in the ${parts[0]?.label ?? 'Nordic'} style`
+    const labels = parts.map((p) => p.label)
+    return `from a mix of ${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+}
+
 /** The current name, two ideas in the same style, and a button for more. */
 const NameChoices = ({
     label,
-    style,
+    basis,
     value,
     onPick,
 }: {
     label: string
-    style: NamingStyle
+    basis: NameBasis
     value: string
     onPick: (name: string) => void
 }) => {
     // The choices stay put while one is picked, so nothing shifts under the
     // pointer; the current name joins them if it isn't one already.
     const [options, setOptions] = useState<string[]>([])
-    const more = () => setOptions([value, ...nameIdeas(style, 2, [value])])
-    // New ideas whenever the style changes, not on every new value picked.
-    useEffect(() => more(), [style])
+    const more = () => setOptions([value, ...nameIdeas(basis, 2, [value])])
+    // New ideas whenever the mix changes, not on every new value picked.
+    const key = basisKey(basis)
+    useEffect(() => more(), [key])
     const shown = options.includes(value) ? options : [value, ...options.slice(1)]
     const id = useId()
 
@@ -294,7 +312,7 @@ export type Option = { value: string; label: string }
 
 export const KingdomPanel = ({
     name,
-    style,
+    basis,
     regionsCount,
     cultureName,
     regionNames,
@@ -314,7 +332,7 @@ export const KingdomPanel = ({
     onClose,
 }: {
     name: string
-    style: NamingStyle
+    basis: NameBasis
     regionsCount: number
     cultureName: string | null
     regionNames: string[]
@@ -345,12 +363,7 @@ export const KingdomPanel = ({
             title={name}
             onClose={onClose}
         />
-        <NameChoices
-            label={`Name, in the ${findNamingStyle(style).label} style`}
-            style={style}
-            value={name}
-            onPick={onRename}
-        />
+        <NameChoices label={`Name, ${styleWords(basis)}`} basis={basis} value={name} onPick={onRename} />
         <Field>
             <Label>Capital</Label>
             <select value={capital} onChange={(e) => onCapital(Number(e.target.value))}>
@@ -435,7 +448,7 @@ const CheckRow = styled.label`
 
 export const ChangeKingdomPanel = ({
     name,
-    style,
+    basis,
     regions,
     neighbours,
     inline,
@@ -444,7 +457,7 @@ export const ChangeKingdomPanel = ({
     onCancel,
 }: {
     name: string
-    style: NamingStyle
+    basis: NameBasis
     regions: { id: number; name: string; settlements: number; capital: boolean }[]
     neighbours: { id: number; name: string; regions: number }[]
     inline?: boolean
@@ -455,7 +468,7 @@ export const ChangeKingdomPanel = ({
     const [mode, setMode] = useState<'merge' | 'split'>('split')
     const [chosen, setChosen] = useState<number[]>([])
     const [other, setOther] = useState<number | null>(neighbours[0]?.id ?? null)
-    const [newName, setNewName] = useState(() => nameIdeas(style, 1, [name])[0] ?? 'New kingdom')
+    const [newName, setNewName] = useState(() => nameIdeas(basis, 1, [name])[0] ?? 'New kingdom')
     const canSplit = chosen.length > 0 && chosen.length < regions.length
     const stays = regions.length - chosen.length
 
@@ -518,8 +531,8 @@ export const ChangeKingdomPanel = ({
                             {chosen.length === 1 ? '1 region' : `${chosen.length} regions`}.
                         </Note>
                         <NameChoices
-                            label={`Name the new one, in the ${findNamingStyle(style).label} style`}
-                            style={style}
+                            label={`Name the new one, ${styleWords(basis)}`}
+                            basis={basis}
                             value={newName}
                             onPick={setNewName}
                         />
@@ -579,6 +592,7 @@ export const RegionPanel = ({
     cultureName,
     inline,
     onMove,
+    onCulture,
     onClose,
 }: {
     name: string
@@ -588,6 +602,7 @@ export const RegionPanel = ({
     cultureName: string | null
     inline?: boolean
     onMove: (kingdom: number | typeof NEW_KINGDOM) => void
+    onCulture?: () => void
     onClose: () => void
 }) => (
     <MapCard aria-label={`Region ${name}`} data-inline={inline || undefined}>
@@ -614,7 +629,13 @@ export const RegionPanel = ({
         {cultureName && (
             <Field as="div">
                 <Label>Culture</Label>
-                <span style={{ fontWeight: 600 }}>{cultureName}</span>
+                {onCulture ? (
+                    <TextButton type="button" onClick={onCulture}>
+                        {cultureName}
+                    </TextButton>
+                ) : (
+                    <span style={{ fontWeight: 600 }}>{cultureName}</span>
+                )}
             </Field>
         )}
         {settlements.length > 0 && (
@@ -635,6 +656,305 @@ export const RegionPanel = ({
         <Note>Moving a region moves the border. The land and kept places stay as they are.</Note>
     </MapCard>
 )
+
+const TextButton = styled.button`
+    justify-self: start;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--tm-ink);
+    font: 600 15px / 1.3 var(--tm-font);
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid var(--tm-ink);
+        outline-offset: 2px;
+    }
+`
+
+// --- Culture ---------------------------------------------------------------------
+
+const Basis = styled.fieldset`
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    legend {
+        padding: 0 0 8px;
+        font-size: 14px;
+        color: var(--tm-ink-muted);
+    }
+    select {
+        min-width: 0;
+        min-height: 44px;
+        padding: 0 10px;
+        border: 1px solid var(--tm-hairline-strong);
+        border-radius: var(--tm-radius-control);
+        background: var(--tm-surface);
+        color: var(--tm-ink);
+        font: 600 15px / 1 var(--tm-font);
+    }
+    select:focus-visible,
+    input:focus-visible {
+        outline: 2px solid var(--tm-ink);
+    }
+`
+
+const BasisRow = styled.div`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 8px;
+    border-radius: 10px;
+    background: var(--tm-hairline);
+
+    > label {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 14px;
+        color: var(--tm-ink-muted);
+    }
+    input[type='range'] {
+        flex: 1;
+        min-width: 0;
+        min-height: 32px;
+        accent-color: var(--tm-ink);
+    }
+    output {
+        min-width: 40px;
+        text-align: right;
+        font-weight: 700;
+        color: var(--tm-ink);
+    }
+`
+
+const Remove = styled(Close)`
+    margin: 0;
+`
+
+const Samples = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    p {
+        margin: 0;
+        font: italic 600 16px / 1.5 var(--tm-font);
+    }
+    > div {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+    }
+    > div > p {
+        flex: 1;
+    }
+`
+
+const About = styled.label`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    textarea {
+        min-height: 72px;
+        padding: 8px 10px;
+        border: 1px solid var(--tm-hairline-strong);
+        border-radius: var(--tm-radius-control);
+        background: var(--tm-surface);
+        color: var(--tm-ink);
+        font: 15px / 1.4 var(--tm-font);
+        resize: vertical;
+    }
+    textarea:focus-visible {
+        outline: 2px solid var(--tm-ink);
+    }
+`
+
+const STYLE_GROUPS = ['Real-world inspired', 'Fantasy'] as const
+
+/**
+ * A culture: its name, what its names are based on, and a few words about
+ * who they are. The mix is tried here first, with sample names, and only
+ * renames the map's places when it's used.
+ */
+export const CulturePanel = ({
+    name,
+    regionNames,
+    unkeptPlaces,
+    basis,
+    redefined,
+    generatedStyle,
+    about,
+    inline,
+    onName,
+    onBasis,
+    onReset,
+    onAbout,
+    onClose,
+}: {
+    name: string
+    regionNames: string[]
+    unkeptPlaces: number
+    basis: NameBasis
+    redefined: boolean
+    /** The style the map generated it with, to go back to. */
+    generatedStyle: string
+    about: string | null
+    inline?: boolean
+    onName: (name: string) => void
+    onBasis: (basis: NameBasis) => void
+    onReset: () => void
+    onAbout: (about: string) => void
+    onClose: () => void
+}) => {
+    const key = basisKey(basis)
+    const [draft, setDraft] = useState<NameBasis>(basis)
+    // A mix used (or reset) elsewhere replaces the one being tried.
+    useEffect(() => setDraft(basis), [key])
+    const changed = !sameBasis(draft, basis)
+    const percents = basisPercents(draft)
+
+    const [samples, setSamples] = useState<string[]>([])
+    const draftKey = basisKey(draft)
+    const roll = () => setSamples(nameIdeas(draft, 6))
+    useEffect(roll, [draftKey])
+
+    const [aboutDraft, setAboutDraft] = useState(about ?? '')
+    useEffect(() => setAboutDraft(about ?? ''), [about])
+
+    const setPart = (i: number, patch: Partial<NameBasis[number]>) =>
+        setDraft((d) => d.map((p, j) => (j === i ? { ...p, ...patch } : p)))
+    const addPart = () => {
+        const used = new Set(draft.map((p) => p.style))
+        const next = Object.keys(PLACES).find((k) => !used.has(k) && PLACES[k].group === 'Real-world inspired')
+        if (next) setDraft((d) => [...d, { style: next, share: Math.ceil(MAX_SHARE / 2) }])
+    }
+    const id = useId()
+    const places = unkeptPlaces === 1 ? 'its 1 unkept place' : `its ${unkeptPlaces} unkept places`
+    const regions = regionNames.length === 1 ? '1 region' : `${regionNames.length} regions`
+
+    return (
+        <MapCard aria-label={`Culture ${name}`} data-inline={inline || undefined}>
+            <CardHead eyebrow={`Culture · ${regions} · ${basisLabel(basis)}`} title={name} onClose={onClose} />
+            <NameChoices label={`Name, ${styleWords(basis)}`} basis={basis} value={name} onPick={onName} />
+
+            <Basis>
+                <legend>Based on</legend>
+                {draft.map((part, i) => {
+                    const label = PLACES[part.style]?.label ?? part.style
+                    return (
+                        <BasisRow key={i}>
+                            <select
+                                aria-label={draft.length > 1 ? `Style ${i + 1}` : 'Style'}
+                                value={part.style}
+                                onChange={(e) => setPart(i, { style: e.target.value })}
+                            >
+                                {STYLE_GROUPS.map((group) => (
+                                    <optgroup key={group} label={group}>
+                                        {Object.entries(PLACES)
+                                            .filter(([, src]) => src.group === group)
+                                            .map(([k, src]) => (
+                                                <option
+                                                    key={k}
+                                                    value={k}
+                                                    disabled={k !== part.style && draft.some((p) => p.style === k)}
+                                                >
+                                                    {src.label}
+                                                </option>
+                                            ))}
+                                    </optgroup>
+                                ))}
+                            </select>
+                            {draft.length > 1 && (
+                                <>
+                                    <Remove
+                                        type="button"
+                                        aria-label={`Take out ${label}`}
+                                        onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}
+                                    >
+                                        <X size={18} aria-hidden />
+                                    </Remove>
+                                    <label>
+                                        Share
+                                        <input
+                                            type="range"
+                                            min={1}
+                                            max={MAX_SHARE}
+                                            step={1}
+                                            value={part.share}
+                                            aria-valuetext={`${percents[i]?.percent ?? 0}%`}
+                                            onChange={(e) => setPart(i, { share: Number(e.target.value) })}
+                                        />
+                                        <output>{percents[i]?.percent ?? 0}%</output>
+                                    </label>
+                                </>
+                            )}
+                        </BasisRow>
+                    )
+                })}
+                {draft.length < MAX_BASIS && (
+                    <div>
+                        <Button variant="ghost" onClick={addPart}>
+                            Mix in another style
+                        </Button>
+                    </div>
+                )}
+            </Basis>
+
+            <Samples aria-live="polite">
+                <Label id={`${id}-samples`}>{changed ? 'This mix sounds like' : 'Sounds like'}</Label>
+                <div>
+                    <p aria-labelledby={`${id}-samples`}>{samples.join(', ')}</p>
+                    <Remove type="button" aria-label="More sample names" onClick={roll}>
+                        <RefreshCw size={16} aria-hidden />
+                    </Remove>
+                </div>
+            </Samples>
+
+            {changed ? (
+                <>
+                    <Actions>
+                        <Button onClick={() => onBasis(draft)}>Use this mix</Button>
+                        <Button variant="ghost" onClick={() => setDraft(basis)}>
+                            Undo
+                        </Button>
+                    </Actions>
+                    <Note>Renames {places} and its regions. Kept places keep their names.</Note>
+                </>
+            ) : (
+                redefined && (
+                    <TextButton type="button" onClick={onReset}>
+                        Go back to the generated {PLACES[generatedStyle]?.label ?? 'style'} names
+                    </TextButton>
+                )
+            )}
+
+            <About>
+                <Label>Who they are</Label>
+                <textarea
+                    value={aboutDraft}
+                    maxLength={500}
+                    placeholder="Customs, faith, what they trade, who they fear…"
+                    onChange={(e) => setAboutDraft(e.target.value)}
+                    onBlur={() => {
+                        if (aboutDraft.trim() !== (about ?? '')) onAbout(aboutDraft.trim())
+                    }}
+                />
+            </About>
+        </MapCard>
+    )
+}
 
 // --- Contents (board 26) -------------------------------------------------------------
 
@@ -720,22 +1040,11 @@ const List = styled.ul`
     padding: 0;
 `
 
-const CultureBlock = styled.li`
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 0;
-    border-top: 1px solid var(--tm-hairline);
-
-    input {
-        min-height: 44px;
-        padding: 0 10px;
-        border: 1px solid var(--tm-hairline-strong);
-        border-radius: var(--tm-radius-control);
-        background: var(--tm-surface);
-        color: var(--tm-ink);
-        font: 600 15px / 1 var(--tm-font);
-    }
+const Snippet = styled.small`
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 `
 
 export type ContentsPlace = { cell: number; name: string; detail: string; kept: KeyedEntry | null }
@@ -745,9 +1054,9 @@ export type ContentsCulture = {
     id: number
     name: string
     named: boolean
-    style: NamingStyle
+    basis: NameBasis
     regions: number
-    unkeptPlaces: number
+    about: string | null
 }
 
 export const ContentsPanel = ({
@@ -762,8 +1071,7 @@ export const ContentsPanel = ({
     onPlace,
     onKingdom,
     onRegion,
-    onCultureName,
-    onCultureStyle,
+    onCulture,
     onClose,
 }: {
     tab: ContentsTab
@@ -777,8 +1085,7 @@ export const ContentsPanel = ({
     onPlace: (cell: number) => void
     onKingdom: (id: number) => void
     onRegion: (id: number) => void
-    onCultureName: (id: number, name: string) => void
-    onCultureStyle: (id: number, style: NamingStyle) => void
+    onCulture: (id: number) => void
     onClose: () => void
 }) => {
     const counts: Record<ContentsTab, number> = {
@@ -793,8 +1100,6 @@ export const ContentsPanel = ({
         regions: 'Regions',
         cultures: 'Cultures',
     }
-    const [editing, setEditing] = useState<number | null>(null)
-    const [draft, setDraft] = useState('')
     const baseId = useId()
 
     return (
@@ -868,70 +1173,18 @@ export const ContentsPanel = ({
                 {tab === 'cultures' && (
                     <List>
                         {cultures.map((c) => (
-                            <CultureBlock key={c.id}>
-                                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                                    {c.named ? (
-                                        <strong style={{ flex: 1 }}>{c.name}</strong>
-                                    ) : (
-                                        <em style={{ flex: 1 }}>{c.name}</em>
-                                    )}
-                                    <Label>{c.regions === 1 ? '1 region' : `${c.regions} regions`}</Label>
+                            <Row key={c.id}>
+                                <div>
+                                    {c.named ? <strong>{c.name}</strong> : <em>{c.name}</em>}
+                                    <small>
+                                        {basisLabel(c.basis)} · {c.regions === 1 ? '1 region' : `${c.regions} regions`}
+                                    </small>
+                                    {c.about && <Snippet>{c.about}</Snippet>}
                                 </div>
-                                {editing === c.id ? (
-                                    <form
-                                        style={{ display: 'flex', gap: 8 }}
-                                        onSubmit={(e) => {
-                                            e.preventDefault()
-                                            if (draft.trim()) onCultureName(c.id, draft.trim().slice(0, 60))
-                                            setEditing(null)
-                                        }}
-                                    >
-                                        <input
-                                            ref={(el) => el?.focus()}
-                                            aria-label={`Name for ${c.name}`}
-                                            value={draft}
-                                            onChange={(e) => setDraft(e.target.value)}
-                                            onKeyDown={(e) => e.key === 'Escape' && setEditing(null)}
-                                            style={{ flex: 1, minWidth: 0 }}
-                                        />
-                                        <Button type="submit" disabled={!draft.trim()}>
-                                            Save
-                                        </Button>
-                                    </form>
-                                ) : (
-                                    <Field>
-                                        <Label>Naming style</Label>
-                                        <select
-                                            value={c.style}
-                                            onChange={(e) => onCultureStyle(c.id, e.target.value as NamingStyle)}
-                                        >
-                                            {NAMING_STYLES.map((st) => (
-                                                <option key={st.value} value={st.value}>
-                                                    {st.label}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </Field>
-                                )}
-                                <Note>
-                                    Changing the style offers new names for the{' '}
-                                    {c.unkeptPlaces === 1 ? '1 unkept place' : `${c.unkeptPlaces} unkept places`} in its
-                                    regions. Kept places keep their names.
-                                </Note>
-                                {editing !== c.id && (
-                                    <div>
-                                        <Button
-                                            variant="ghost"
-                                            onClick={() => {
-                                                setDraft(c.named ? c.name : '')
-                                                setEditing(c.id)
-                                            }}
-                                        >
-                                            {c.named ? 'Rename' : 'Name it'}
-                                        </Button>
-                                    </div>
-                                )}
-                            </CultureBlock>
+                                <Button variant="ghost" onClick={() => onCulture(c.id)}>
+                                    {c.named ? 'Open' : 'Define'}
+                                </Button>
+                            </Row>
                         ))}
                     </List>
                 )}

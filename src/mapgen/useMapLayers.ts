@@ -11,8 +11,8 @@ import { resolveNamingStyle } from './naming'
 import { createRng } from './rng'
 import { RenderOptions } from './renderOptions'
 import { generateProvinces, provinceCountFor } from './provinces'
-import { applyEdits, MapEdits } from './politics'
-import { seededPlaceName } from './nameIdeas'
+import { applyEdits, editedBasis, MapEdits } from './politics'
+import { seededName } from './nameIdeas'
 
 /*
  * Everything drawn on a map besides the terrain itself, derived from the
@@ -162,14 +162,14 @@ export function useMapLayers(
     // name they were kept under.
     const settlements = useMemo(() => {
         const cultureEdits = edits.cultures ?? {}
-        if (Object.values(cultureEdits).every((e) => !e?.style)) return baseSettlements
+        if (Object.values(cultureEdits).every((e) => !editedBasis(e))) return baseSettlements
         const seed = (renderOptions.peopleSeed ?? model.config.seed) + 32452867
         const taken = new Set(baseSettlements.map((st) => st.name))
         return baseSettlements.map((settlement) => {
             const culture = regions.owner[settlement.cell]
-            const style = culture !== -1 ? cultureEdits[culture]?.style : undefined
-            if (!style || keptCells.has(settlement.cell)) return settlement
-            const name = seededPlaceName(style, createRng(seed + settlement.cell * 7919), taken)
+            const basis = culture !== -1 ? editedBasis(cultureEdits[culture]) : null
+            if (!basis || keptCells.has(settlement.cell)) return settlement
+            const name = seededName(basis, createRng(seed + settlement.cell * 7919), taken)
             if (!name) return settlement
             taken.add(name)
             return { ...settlement, name }
@@ -206,7 +206,7 @@ export function useMapLayers(
 
     // Regions inside the kingdoms: what moves when a border changes. Seeded
     // apart from everything above so adding them changed no existing map.
-    const provinces = useMemo(() => {
+    const baseProvinces = useMemo(() => {
         const { graph, heights, config } = model
         const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 6700417)
         return generateProvinces(
@@ -220,6 +220,25 @@ export function useMapLayers(
             regions.regions.map((r) => r.namingStyle)
         )
     }, [model, states, regions, renderOptions.peopleSeed])
+
+    // A redefined culture renames its regions too, each from its own seed.
+    const provinces = useMemo(() => {
+        const cultureEdits = edits.cultures ?? {}
+        if (Object.values(cultureEdits).every((e) => !editedBasis(e))) return baseProvinces
+        const seed = (renderOptions.peopleSeed ?? model.config.seed) + 6700417
+        const taken = new Set(baseProvinces.provinces.map((p) => p.name))
+        return {
+            ...baseProvinces,
+            provinces: baseProvinces.provinces.map((province) => {
+                const basis = province.culture !== -1 ? editedBasis(cultureEdits[province.culture]) : null
+                if (!basis) return province
+                const name = seededName(basis, createRng(seed + province.id * 104729), taken, 9)
+                if (!name) return province
+                taken.add(name)
+                return { ...province, name }
+            }),
+        }
+    }, [baseProvinces, edits.cultures, renderOptions.peopleSeed, model])
 
     // The kingdoms as edited: regions moved, kingdoms merged, split, named.
     const politics = useMemo(() => {
