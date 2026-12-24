@@ -107,10 +107,6 @@ dist
 .tern-port
 .env.development.bak
 
-# Soundscape sounds (CC0, from Freesound): downloaded by scripts/fetch-poc-sounds.sh.
-# See src/soundscape/CREDITS.md.
-public/sounds/
-
 # Local tool files (Claude Code, design skill, scratch)
 .claude/
 .claude-tmp/
