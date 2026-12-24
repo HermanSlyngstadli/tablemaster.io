@@ -574,9 +574,10 @@ export const MapCanvas = ({
                     const screenY = (c.y / c.count) * transform.scale + transform.y
                     ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
                     ctx.lineWidth = 3
-                    ctx.strokeText(region.name, screenX, screenY)
+                    const label = politics.cultures[region.id]?.name ?? region.name
+                    ctx.strokeText(label, screenX, screenY)
                     ctx.fillStyle = 'rgba(35, 30, 20, 0.85)'
-                    ctx.fillText(region.name, screenX, screenY)
+                    ctx.fillText(label, screenX, screenY)
                 }
                 ctx.textAlign = 'start'
             }
@@ -950,7 +951,7 @@ export const MapCanvas = ({
                 {renderOptions.showRegions && regions.regions.length > 0 && (
                     <ul aria-label="Cultures">
                         {regions.regions.map((r) => (
-                            <li key={`r-${r.id}`}>{r.name}</li>
+                            <li key={`r-${r.id}`}>{politics.cultures[r.id]?.name ?? r.name}</li>
                         ))}
                     </ul>
                 )}
