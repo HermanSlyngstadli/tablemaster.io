@@ -21,6 +21,7 @@ export interface RenderOptions {
     showRegions: boolean // cultures/peoples — independent of political borders
     regionCount: number
     showStates: boolean // kingdoms — capitals drawn from the biggest settlements
+    showProvinces: boolean // regions: the pieces a kingdom is made of (see provinces.ts)
     stateCount: number
     showPois: boolean // dungeons, ruins, shrines, camps, landmarks
     poiCount: number
@@ -47,6 +48,7 @@ export const defaultRenderOptions: RenderOptions = {
     showRegions: false,
     regionCount: 5,
     showStates: false,
+    showProvinces: false,
     stateCount: 4,
     showPois: false,
     poiCount: 15,
