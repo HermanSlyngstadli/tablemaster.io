@@ -141,24 +141,58 @@ const CopyIcon = () => (
  * Wide: the display on the left, settings on the right. Narrower: Kind and
  * Style first (what you change most), then the names, then the dials.
  */
+/*
+ * Wide: the deck fills the window. The display stays put on the left and the
+ * settings scroll on their own on the right, so turning a dial never moves the
+ * names. Narrower: one column that scrolls as a page, with Kind and Style
+ * first (what you change most), then the names, then the dials.
+ */
+const WIDE = '(min-width: 1200px)'
+
+const Surface = styled(DeckSurface)`
+    @media ${WIDE} {
+        flex: 1 1 0;
+        min-height: 640px;
+        overflow: hidden;
+    }
+`
+
 const Layout = styled.div`
     flex: 1 1 auto;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 500px;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-        'display pick'
-        'display tune';
+        'pick'
+        'display'
+        'tune';
     gap: 16px 22px;
-    align-items: start;
 
-    @media (max-width: 1199px) {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto;
-        grid-template-areas:
-            'pick'
-            'display'
-            'tune';
+    @media ${WIDE} {
+        min-height: 0;
+        grid-template-columns: minmax(0, 1fr) 500px;
+        grid-template-rows: minmax(0, 1fr);
+        grid-template-areas: 'display controls';
+    }
+`
+
+// On wide screens, Kind, Style and the dials share one column that scrolls by
+// itself. Narrower, it steps aside so its parts take their own rows.
+const Controls = styled.div`
+    display: contents;
+
+    @media ${WIDE} {
+        grid-area: controls;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        /* Room for the wells' edges and focus rings inside the scroll box */
+        margin: -4px -10px -4px -4px;
+        padding: 4px 10px 4px 4px;
+        scrollbar-width: thin;
+        scrollbar-color: var(--tm-plum-line) transparent;
     }
 `
 
@@ -180,13 +214,21 @@ const TuneArea = styled.div`
 
 const DisplayArea = styled.section`
     grid-area: display;
-    align-self: stretch;
     display: flex;
     flex-direction: column;
     min-width: 0;
 
     > ${Display} {
         flex: 1 1 auto;
+    }
+
+    @media ${WIDE} {
+        min-height: 0;
+
+        > ${Display} {
+            min-height: 0;
+            overflow: hidden;
+        }
     }
 `
 
@@ -223,6 +265,10 @@ const HeaderActions = styled.div`
 
 const NameList = styled.ul`
     list-style: none;
+    @media ${WIDE} {
+        min-height: 0;
+        overflow-y: auto;
+    }
     margin: 0;
     padding: 12px 10px;
     flex: 1 1 auto;
@@ -262,6 +308,13 @@ const Row = styled.li<{ $lit: boolean; $error: boolean }>`
         ${rowLit}
     }
 
+    /* Wide: all 16 names fit the window without scrolling. Rows give up
+       height on shorter windows (about 360px goes to the frame, the display's
+       header and its footer). */
+    @media ${WIDE} {
+        min-height: clamp(48px, calc((100dvh - 360px) / 8), 74px);
+    }
+
     @media (max-width: 699px) {
         min-height: 60px;
         padding-left: 12px;
@@ -293,6 +346,14 @@ const NameButton = styled.button.attrs({ type: 'button' })<{ $kept: boolean }>`
         outline: 2px solid var(--tm-key);
         outline-offset: -2px;
         border-radius: 6px;
+    }
+
+    @media ${WIDE} and (max-height: 999px) {
+        font-size: 26px;
+    }
+
+    @media ${WIDE} and (max-height: 819px) {
+        font-size: 23px;
     }
 
     @media (max-width: 699px) {
@@ -1265,7 +1326,7 @@ export const NameGeneratorPage = () => {
     const primaryGroup = groupColour(primary)
 
     return (
-        <DeckSurface>
+        <Surface>
             <DeckTitle title="Name generator" subtitle="Names in your campaign’s style" />
 
             {/* One short announcement per batch, copy or keep, instead of
@@ -1393,263 +1454,267 @@ export const NameGeneratorPage = () => {
                     </Display>
                 </DisplayArea>
 
-                <PickArea>
-                    <Well>
-                        <WellHeader>
-                            <WellLabel id="kind-label">Kind</WellLabel>
-                        </WellHeader>
-                        <RadioPads<CategoryKey>
-                            label="Kind"
-                            value={category}
-                            options={Object.keys(CATEGORIES) as CategoryKey[]}
-                            onChange={changeCategory}
-                            renderPad={(kind, { ref, ...props }) => (
-                                <KindPad key={kind} ref={ref} {...props}>
-                                    <span>
-                                        <span
-                                            style={{
-                                                color: kind === category ? 'inherit' : KIND_COLOUR[kind],
-                                                display: 'flex',
-                                            }}
-                                        >
-                                            {KIND_ICON[kind]}
+                <Controls>
+                    <PickArea>
+                        <Well>
+                            <WellHeader>
+                                <WellLabel id="kind-label">Kind</WellLabel>
+                            </WellHeader>
+                            <RadioPads<CategoryKey>
+                                label="Kind"
+                                value={category}
+                                options={Object.keys(CATEGORIES) as CategoryKey[]}
+                                onChange={changeCategory}
+                                renderPad={(kind, { ref, ...props }) => (
+                                    <KindPad key={kind} ref={ref} {...props}>
+                                        <span>
+                                            <span
+                                                style={{
+                                                    color: kind === category ? 'inherit' : KIND_COLOUR[kind],
+                                                    display: 'flex',
+                                                }}
+                                            >
+                                                {KIND_ICON[kind]}
+                                            </span>
+                                            {CATEGORIES[kind].label}
                                         </span>
-                                        {CATEGORIES[kind].label}
-                                    </span>
-                                </KindPad>
-                            )}
-                        />
-                    </Well>
-
-                    <Well>
-                        <WellHeader>
-                            <WellLabel id="style-label">Style</WellLabel>
-                            {primaryGroup && (
-                                <GroupTag style={{ '--dot': primaryGroup } as React.CSSProperties}>
-                                    {primary.group}
-                                </GroupTag>
-                            )}
-                            <Spacer />
-                            {hiddenCount > 0 && (
-                                <QuietButton aria-expanded={allStyles} onClick={() => setAllStyles((v) => !v)}>
-                                    {allStyles ? 'Fewer' : `${hiddenCount} more`}
-                                </QuietButton>
-                            )}
-                        </WellHeader>
-                        <StyleGrid role="group" aria-labelledby="style-label">
-                            {visibleStyles.map((key) => {
-                                const s = sources[key]
-                                const index = sourceKeys.indexOf(key)
-                                const shortcut = STYLE_KEYS[index]
-                                const dot = key === source ? 'var(--tm-plum)' : groupColour(s)
-                                return (
-                                    <StylePad
-                                        key={key}
-                                        $lit={key === source}
-                                        $edge={groupColour(s) ?? undefined}
-                                        aria-pressed={key === source}
-                                        aria-keyshortcuts={shortcut}
-                                        onClick={() => changeSource(key)}
-                                    >
-                                        {shortcut && <StyleKey aria-hidden>{shortcut}</StyleKey>}
-                                        {dot && <StyleDot aria-hidden $colour={dot} />}
-                                        <StyleName>{s.label}</StyleName>
-                                    </StylePad>
-                                )
-                            })}
-                        </StyleGrid>
-                    </Well>
-                </PickArea>
-
-                <TuneArea>
-                    <Well>
-                        <WellHeader>
-                            <WellLabel>Length and sound</WellLabel>
-                            <Spacer />
-                            <Aside>
-                                {minLen} to {maxLen} letters
-                            </Aside>
-                        </WellHeader>
-                        <RadioPads<LengthKey>
-                            label="Length"
-                            value={lengthPreset === 'custom' ? ('' as LengthKey) : lengthPreset}
-                            options={Object.keys(LENGTHS) as LengthKey[]}
-                            onChange={setLengthPreset}
-                            renderPad={(key, { ref, tabIndex, ...props }) => (
-                                <Pad
-                                    key={key}
-                                    ref={ref}
-                                    {...props}
-                                    // A custom length leaves no preset lit; keep the first reachable by Tab.
-                                    tabIndex={lengthPreset === 'custom' ? (key === 'short' ? 0 : -1) : tabIndex}
-                                >
-                                    {LENGTHS[key].label}
-                                </Pad>
-                            )}
-                        />
-                        <Faders>
-                            <Fader
-                                id="ng-sound"
-                                label="Sound"
-                                from="Soft"
-                                to="Hard"
-                                min={channel('harsh').min}
-                                max={channel('harsh').max}
-                                step={channel('harsh').step}
-                                value={channels.harsh}
-                                onChange={(v) => setChannel('harsh', v)}
-                            />
-                            <Fader
-                                id="ng-surprise"
-                                label="Surprise"
-                                from="Familiar"
-                                to="Surprising"
-                                min={channel('chaos').min}
-                                max={channel('chaos').max}
-                                step={channel('chaos').step}
-                                value={channels.chaos}
-                                onChange={(v) => setChannel('chaos', v)}
-                            />
-                        </Faders>
-
-                        <TuneToggle
-                            aria-expanded={tuneOpen}
-                            aria-controls={tuneId}
-                            onClick={() => setTuneOpen((v) => !v)}
-                        >
-                            <DeckIcon size={18}>
-                                <circle cx="12" cy="12" r="3" />
-                                <path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6" />
-                            </DeckIcon>
-                            Fine-tune
-                            <span>Faithfulness, originality, rarity, vowels</span>
-                            <Spacer />
-                            <DeckIcon size={18}>
-                                <path d="m6 9 6 6 6-6" />
-                            </DeckIcon>
-                        </TuneToggle>
-
-                        {tuneOpen && (
-                            <TunePanel id={tuneId}>
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '-10px 0 -6px' }}>
-                                    <TextButton onClick={resetTuning}>Reset to {primary.label}</TextButton>
-                                </div>
-                                <Steppers>
-                                    {(
-                                        [
-                                            ['minLen', 'Shortest', minLen],
-                                            ['maxLen', 'Longest', maxLen],
-                                        ] as const
-                                    ).map(([key, label, value]) => {
-                                        const c = channel(key)
-                                        return (
-                                            <Stepper key={key} role="group" aria-label={label}>
-                                                <span aria-hidden>{label}</span>
-                                                <div>
-                                                    <StepPad
-                                                        aria-label={`Fewer letters, ${label.toLowerCase()}`}
-                                                        disabled={value <= c.min}
-                                                        onClick={() => setChannel(key, value - 1)}
-                                                    >
-                                                        −
-                                                    </StepPad>
-                                                    <output aria-live="polite">{value}</output>
-                                                    <StepPad
-                                                        aria-label={`More letters, ${label.toLowerCase()}`}
-                                                        disabled={value >= c.max}
-                                                        onClick={() => setChannel(key, value + 1)}
-                                                    >
-                                                        +
-                                                    </StepPad>
-                                                </div>
-                                            </Stepper>
-                                        )
-                                    })}
-                                </Steppers>
-                                <Fader
-                                    id="ng-order"
-                                    label="Faithfulness"
-                                    caption="How closely names follow the source. Lowered for you if a style runs out of new names."
-                                    from="Loose"
-                                    to="True to the style"
-                                    min={1}
-                                    max={3}
-                                    step={1}
-                                    value={channels.order}
-                                    onChange={(v) => setChannel('order', v)}
-                                />
-                                <Fader
-                                    id="ng-distinct"
-                                    label="Originality"
-                                    caption={channel('distinct').caption}
-                                    from="May echo real names"
-                                    to="Always new"
-                                    min={channel('distinct').min}
-                                    max={channel('distinct').max}
-                                    step={channel('distinct').step}
-                                    value={channels.distinct}
-                                    onChange={(v) => setChannel('distinct', v)}
-                                />
-                                <Fader
-                                    id="ng-rarity"
-                                    label="Rarity"
-                                    caption={channel('rarity').caption}
-                                    from="Common letters"
-                                    to="Unusual letters"
-                                    min={channel('rarity').min}
-                                    max={channel('rarity').max}
-                                    step={channel('rarity').step}
-                                    value={channels.rarity}
-                                    onChange={(v) => setChannel('rarity', v)}
-                                />
-                                <Fader
-                                    id="ng-vowels"
-                                    label="Vowels"
-                                    caption="More or fewer vowels, like a, e, i, o, u, æ, ø and å."
-                                    from="Fewer"
-                                    to="More"
-                                    min={channel('vowels').min}
-                                    max={channel('vowels').max}
-                                    step={channel('vowels').step}
-                                    value={channels.vowels}
-                                    onChange={(v) => setChannel('vowels', v)}
-                                />
-                                <SelectField>
-                                    <label htmlFor="ng-blend-source">Blend with another style</label>
-                                    <select
-                                        id="ng-blend-source"
-                                        value={blendSource}
-                                        onChange={(e) => setBlendSource(e.target.value)}
-                                    >
-                                        <option value="">None</option>
-                                        {sourceKeys
-                                            .filter((k) => k !== source)
-                                            .map((k) => (
-                                                <option key={k} value={k}>
-                                                    {sources[k].label}
-                                                </option>
-                                            ))}
-                                    </select>
-                                </SelectField>
-                                {secondary && (
-                                    <Fader
-                                        id="ng-blend"
-                                        label="Mix"
-                                        from={primary.label}
-                                        to={secondary.label}
-                                        min={0}
-                                        max={100}
-                                        step={1}
-                                        value={blend}
-                                        onChange={setBlend}
-                                    />
+                                    </KindPad>
                                 )}
-                            </TunePanel>
-                        )}
-                    </Well>
-                </TuneArea>
+                            />
+                        </Well>
+
+                        <Well>
+                            <WellHeader>
+                                <WellLabel id="style-label">Style</WellLabel>
+                                {primaryGroup && (
+                                    <GroupTag style={{ '--dot': primaryGroup } as React.CSSProperties}>
+                                        {primary.group}
+                                    </GroupTag>
+                                )}
+                                <Spacer />
+                                {hiddenCount > 0 && (
+                                    <QuietButton aria-expanded={allStyles} onClick={() => setAllStyles((v) => !v)}>
+                                        {allStyles ? 'Fewer' : `${hiddenCount} more`}
+                                    </QuietButton>
+                                )}
+                            </WellHeader>
+                            <StyleGrid role="group" aria-labelledby="style-label">
+                                {visibleStyles.map((key) => {
+                                    const s = sources[key]
+                                    const index = sourceKeys.indexOf(key)
+                                    const shortcut = STYLE_KEYS[index]
+                                    const dot = key === source ? 'var(--tm-plum)' : groupColour(s)
+                                    return (
+                                        <StylePad
+                                            key={key}
+                                            $lit={key === source}
+                                            $edge={groupColour(s) ?? undefined}
+                                            aria-pressed={key === source}
+                                            aria-keyshortcuts={shortcut}
+                                            onClick={() => changeSource(key)}
+                                        >
+                                            {shortcut && <StyleKey aria-hidden>{shortcut}</StyleKey>}
+                                            {dot && <StyleDot aria-hidden $colour={dot} />}
+                                            <StyleName>{s.label}</StyleName>
+                                        </StylePad>
+                                    )
+                                })}
+                            </StyleGrid>
+                        </Well>
+                    </PickArea>
+
+                    <TuneArea>
+                        <Well>
+                            <WellHeader>
+                                <WellLabel>Length and sound</WellLabel>
+                                <Spacer />
+                                <Aside>
+                                    {minLen} to {maxLen} letters
+                                </Aside>
+                            </WellHeader>
+                            <RadioPads<LengthKey>
+                                label="Length"
+                                value={lengthPreset === 'custom' ? ('' as LengthKey) : lengthPreset}
+                                options={Object.keys(LENGTHS) as LengthKey[]}
+                                onChange={setLengthPreset}
+                                renderPad={(key, { ref, tabIndex, ...props }) => (
+                                    <Pad
+                                        key={key}
+                                        ref={ref}
+                                        {...props}
+                                        // A custom length leaves no preset lit; keep the first reachable by Tab.
+                                        tabIndex={lengthPreset === 'custom' ? (key === 'short' ? 0 : -1) : tabIndex}
+                                    >
+                                        {LENGTHS[key].label}
+                                    </Pad>
+                                )}
+                            />
+                            <Faders>
+                                <Fader
+                                    id="ng-sound"
+                                    label="Sound"
+                                    from="Soft"
+                                    to="Hard"
+                                    min={channel('harsh').min}
+                                    max={channel('harsh').max}
+                                    step={channel('harsh').step}
+                                    value={channels.harsh}
+                                    onChange={(v) => setChannel('harsh', v)}
+                                />
+                                <Fader
+                                    id="ng-surprise"
+                                    label="Surprise"
+                                    from="Familiar"
+                                    to="Surprising"
+                                    min={channel('chaos').min}
+                                    max={channel('chaos').max}
+                                    step={channel('chaos').step}
+                                    value={channels.chaos}
+                                    onChange={(v) => setChannel('chaos', v)}
+                                />
+                            </Faders>
+
+                            <TuneToggle
+                                aria-expanded={tuneOpen}
+                                aria-controls={tuneId}
+                                onClick={() => setTuneOpen((v) => !v)}
+                            >
+                                <DeckIcon size={18}>
+                                    <circle cx="12" cy="12" r="3" />
+                                    <path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6" />
+                                </DeckIcon>
+                                Fine-tune
+                                <span>Faithfulness, originality, rarity, vowels</span>
+                                <Spacer />
+                                <DeckIcon size={18}>
+                                    <path d="m6 9 6 6 6-6" />
+                                </DeckIcon>
+                            </TuneToggle>
+
+                            {tuneOpen && (
+                                <TunePanel id={tuneId}>
+                                    <div
+                                        style={{ display: 'flex', justifyContent: 'flex-end', margin: '-10px 0 -6px' }}
+                                    >
+                                        <TextButton onClick={resetTuning}>Reset to {primary.label}</TextButton>
+                                    </div>
+                                    <Steppers>
+                                        {(
+                                            [
+                                                ['minLen', 'Shortest', minLen],
+                                                ['maxLen', 'Longest', maxLen],
+                                            ] as const
+                                        ).map(([key, label, value]) => {
+                                            const c = channel(key)
+                                            return (
+                                                <Stepper key={key} role="group" aria-label={label}>
+                                                    <span aria-hidden>{label}</span>
+                                                    <div>
+                                                        <StepPad
+                                                            aria-label={`Fewer letters, ${label.toLowerCase()}`}
+                                                            disabled={value <= c.min}
+                                                            onClick={() => setChannel(key, value - 1)}
+                                                        >
+                                                            −
+                                                        </StepPad>
+                                                        <output aria-live="polite">{value}</output>
+                                                        <StepPad
+                                                            aria-label={`More letters, ${label.toLowerCase()}`}
+                                                            disabled={value >= c.max}
+                                                            onClick={() => setChannel(key, value + 1)}
+                                                        >
+                                                            +
+                                                        </StepPad>
+                                                    </div>
+                                                </Stepper>
+                                            )
+                                        })}
+                                    </Steppers>
+                                    <Fader
+                                        id="ng-order"
+                                        label="Faithfulness"
+                                        caption="How closely names follow the source. Lowered for you if a style runs out of new names."
+                                        from="Loose"
+                                        to="True to the style"
+                                        min={1}
+                                        max={3}
+                                        step={1}
+                                        value={channels.order}
+                                        onChange={(v) => setChannel('order', v)}
+                                    />
+                                    <Fader
+                                        id="ng-distinct"
+                                        label="Originality"
+                                        caption={channel('distinct').caption}
+                                        from="May echo real names"
+                                        to="Always new"
+                                        min={channel('distinct').min}
+                                        max={channel('distinct').max}
+                                        step={channel('distinct').step}
+                                        value={channels.distinct}
+                                        onChange={(v) => setChannel('distinct', v)}
+                                    />
+                                    <Fader
+                                        id="ng-rarity"
+                                        label="Rarity"
+                                        caption={channel('rarity').caption}
+                                        from="Common letters"
+                                        to="Unusual letters"
+                                        min={channel('rarity').min}
+                                        max={channel('rarity').max}
+                                        step={channel('rarity').step}
+                                        value={channels.rarity}
+                                        onChange={(v) => setChannel('rarity', v)}
+                                    />
+                                    <Fader
+                                        id="ng-vowels"
+                                        label="Vowels"
+                                        caption="More or fewer vowels, like a, e, i, o, u, æ, ø and å."
+                                        from="Fewer"
+                                        to="More"
+                                        min={channel('vowels').min}
+                                        max={channel('vowels').max}
+                                        step={channel('vowels').step}
+                                        value={channels.vowels}
+                                        onChange={(v) => setChannel('vowels', v)}
+                                    />
+                                    <SelectField>
+                                        <label htmlFor="ng-blend-source">Blend with another style</label>
+                                        <select
+                                            id="ng-blend-source"
+                                            value={blendSource}
+                                            onChange={(e) => setBlendSource(e.target.value)}
+                                        >
+                                            <option value="">None</option>
+                                            {sourceKeys
+                                                .filter((k) => k !== source)
+                                                .map((k) => (
+                                                    <option key={k} value={k}>
+                                                        {sources[k].label}
+                                                    </option>
+                                                ))}
+                                        </select>
+                                    </SelectField>
+                                    {secondary && (
+                                        <Fader
+                                            id="ng-blend"
+                                            label="Mix"
+                                            from={primary.label}
+                                            to={secondary.label}
+                                            min={0}
+                                            max={100}
+                                            step={1}
+                                            value={blend}
+                                            onChange={setBlend}
+                                        />
+                                    )}
+                                </TunePanel>
+                            )}
+                        </Well>
+                    </TuneArea>
+                </Controls>
             </Layout>
-        </DeckSurface>
+        </Surface>
     )
 }
 
