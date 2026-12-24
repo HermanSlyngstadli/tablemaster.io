@@ -850,7 +850,8 @@ export const NameGeneratorPage = () => {
     const [blend, setBlend] = useState(50)
     const [channels, setChannels] = useState(DEFAULT_CHANNELS)
     const [lengthPreset, setLengthPreset] = useState<LengthKey | 'custom'>('medium')
-    const [allStyles, setAllStyles] = useState(false)
+    // Every style shows by default; Fewer folds them to the ten on keys 1–0.
+    const [allStyles, setAllStyles] = useState(true)
     const [tuneOpen, setTuneOpen] = useState(false)
 
     const [history, setHistory] = useState<{ batches: Batch[]; index: number }>({ batches: [], index: -1 })
@@ -986,7 +987,6 @@ export const NameGeneratorPage = () => {
         // Same language in the new kind (Elven people → Elven places), when it has it.
         setSource((current) => (current in CATEGORIES[next].sources ? current : CATEGORIES[next].defaultSource))
         setBlendSource(NO_BLEND)
-        setAllStyles(false)
     }
 
     const changeSource = (next: string) => {
