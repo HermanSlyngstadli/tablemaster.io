@@ -381,19 +381,24 @@ export class SoundscapeEngine {
             const gain = ctx.createGain()
             gain.gain.value = 0
             gain.connect(entryFor(layer.local ?? el.local ? this.nodes.local : this.nodes.outdoor))
-            this.loop(layer.file, gain, layer.rate)
+            this.loop(layer.file, gain, layer.rate, layer.span)
             const level = clamp(LOOP_LEVEL / this.loudnessFor(layer.file), 0.2, 10)
             return { gain, curve: layer.curve, level, where: layer.where }
         })
     }
 
-    private loop(file: string, dest: AudioNode, rate = 1) {
+    private loop(file: string, dest: AudioNode, rate = 1, span?: [number, number]) {
         const src = this.audio.createBufferSource()
         src.buffer = this.buffer(file)
         src.loop = true
+        const [from, to] = span ?? [0, src.buffer.duration]
+        if (span) {
+            src.loopStart = from
+            src.loopEnd = Math.min(to, src.buffer.duration)
+        }
         src.playbackRate.value = rate
         // Random start point, so layers sharing a file don't phase together.
-        src.start(0, Math.random() * src.buffer.duration)
+        src.start(0, from + Math.random() * (Math.min(to, src.buffer.duration) - from))
         src.connect(dest)
         this.sources.push(src)
     }
@@ -501,6 +506,7 @@ export class SoundscapeEngine {
         const duration = Math.min(effect.duration, buffer.duration)
         const latest = Math.max(0, buffer.duration - duration)
         let offset = 0
+        if (typeof effect.pick === 'number') offset = Math.min(effect.pick, latest)
         if (effect.pick === 'random') offset = Math.random() * latest
         if (effect.pick === 'onset') {
             const onsets = this.onsetsFor(effect.file).filter((o) => o <= latest)

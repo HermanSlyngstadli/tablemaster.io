@@ -18,6 +18,9 @@ export type LoopLayer = {
     // Per-location multiplier. Missing = 1. Lets e.g. "rain on tent" exist
     // only under a roof, or the open-air rain thin out indoors.
     where?: Partial<Record<ContextKey, number>>
+    // Loop only this stretch of the recording, in seconds, for files that
+    // change partway (rain that dies down near the end).
+    span?: [number, number]
     // Sounds of the place you're in (rain on *your* tent/window, cave drips)
     // bypass the outdoor muffling — only far-away sounds get filtered.
     local?: boolean
@@ -118,6 +121,7 @@ export const ELEMENTS = {
             },
             {
                 file: 'rain-on-window',
+                span: [10, 125], // the rain eases off after two minutes
                 local: true,
                 where: { outside: 0, roof: 0, cave: 0 },
                 curve: [
@@ -488,7 +492,9 @@ export type Effect = {
     | {
           kind: 'clip'
           file: string
-          pick: 'start' | 'onset' | 'random' // where in the recording to start
+          // Where in the recording to start; a number is a fixed time in
+          // seconds, for files with silence before the sound.
+          pick: 'start' | 'onset' | 'random' | number
           duration: number // seconds, capped at the recording's length
           fadeIn: number
           gain: number
@@ -521,8 +527,8 @@ export const EFFECTS: Effect[] = [
         shortcut: '4',
         kind: 'clip',
         file: 'wolf',
-        pick: 'onset',
-        duration: 8,
+        pick: 0.9, // skips the second of silence before the howl
+        duration: 7.2,
         fadeIn: 0.05,
         gain: 0.9,
         outdoor: true,
@@ -586,7 +592,7 @@ export const EFFECTS: Effect[] = [
         shortcut: '9',
         kind: 'clip',
         file: 'singing-bowl',
-        pick: 'start',
+        pick: 14.6, // the recording opens with 14 s of silence before the strike
         duration: 12,
         fadeIn: 0.02,
         gain: 0.5,
