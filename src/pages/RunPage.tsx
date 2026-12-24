@@ -11,6 +11,7 @@ import { pickNextSession } from '../components/sessions/prep'
 import { getSession, listSessions, sceneTitle, sessionTitle, type Session } from '../services/sessions'
 import { DEFAULT_SETTINGS, EFFECTS, normalizeSettings } from '../soundscape/definitions'
 import { isTyping, useSoundscape } from '../soundscape/useSoundscape'
+import { SWITCH_FADE } from '../soundscape/engine'
 
 /*
  * Run mode (DESIGN.md): the session at the table. Night ground, one scene at a
@@ -232,6 +233,23 @@ const AmbienceSlot = styled.div`
     align-items: flex-start;
     gap: var(--tm-space-sm);
     ${keyTarget}
+`
+
+const Switches = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tm-space-sm);
+`
+const SwitchButton = styled.button`
+    ${target}
+    &[aria-pressed='true'] {
+        background: var(--tm-ink);
+        border-color: var(--tm-ink);
+        color: var(--tm-surface, #111);
+    }
+    &[aria-pressed='true']:hover {
+        background: var(--tm-ink);
+    }
 `
 
 const UpNext = styled.p`
@@ -462,19 +480,32 @@ export const RunPage = () => {
     )
 
     const byId = useMemo(() => new Map(library.entries.map((row) => [row.id, row])), [library.entries])
-    const ambience = scene?.ambience_id ? byId.get(scene.ambience_id) ?? null : null
+    const ambiences = (scene?.ambiences ?? []).flatMap((id) => {
+        const row = byId.get(id)
+        return row ? [row] : []
+    })
+    const firstId = ambiences[0]?.id ?? null
     const uses = (scene?.entries ?? []).flatMap((id) => {
         const row = byId.get(id)
         return row ? [row] : []
     })
 
-    // The sound follows the scene. A scene with no ambience keeps the last one.
+    // The sound follows the scene: its first ambience plays, and the GM can
+    // switch to its others. A scene with no ambience keeps the last one.
     const [sounding, setSounding] = useState<LibraryRow | null>(null)
     useEffect(() => {
-        if (ambience) setSounding(ambience)
-    }, [ambience])
+        if (firstId) setSounding(byId.get(firstId) ?? null)
+    }, [scene?.id, firstId, byId])
     const settings = useMemo(() => settingsOf(sounding), [sounding])
-    const sound = useSoundscape(settings)
+
+    // The scene's pick of effects; none saved means all of them.
+    const effectKeys = scene?.effects?.join(',') ?? null
+    const offered = useMemo(
+        () => (effectKeys === null ? EFFECTS : EFFECTS.filter((fx) => effectKeys.split(',').includes(fx.key))),
+        [effectKeys]
+    )
+    // Run mode has no sliders: every change is a switch, so it always fades.
+    const sound = useSoundscape(settings, { effects: offered, fade: SWITCH_FADE })
 
     // Arrow keys step through scenes when you aren't typing.
     useEffect(() => {
@@ -617,10 +648,25 @@ export const RunPage = () => {
                 <SectionLabel id="run-sound" className="tm-label">
                     Sound
                 </SectionLabel>
-                {sounding ? (
+                {ambiences.length > 1 ? (
+                    <Switches role="group" aria-label="Ambiences in this scene">
+                        {ambiences.map((row) => (
+                            <SwitchButton
+                                key={row.id}
+                                type="button"
+                                aria-pressed={sounding?.id === row.id}
+                                onClick={() => setSounding(row)}
+                            >
+                                {row.name}
+                            </SwitchButton>
+                        ))}
+                    </Switches>
+                ) : sounding ? (
                     <AmbienceSlot>
                         <KeyedLink entry={toKeyedEntry(sounding)} preview={false} />
-                        {!ambience && <Muted>This scene has no ambience, so the last one keeps playing.</Muted>}
+                        {ambiences.length === 0 && (
+                            <Muted>This scene has no ambience, so the last one keeps playing.</Muted>
+                        )}
                     </AmbienceSlot>
                 ) : (
                     <Muted>No ambience picked for this scene. Play starts the default mix.</Muted>
@@ -664,10 +710,14 @@ export const RunPage = () => {
                     <SectionLabel as="h3" className="tm-label">
                         Effects
                     </SectionLabel>
-                    {!sound.running && <Muted>Play the sound to use effects.</Muted>}
+                    {offered.length === 0 ? (
+                        <Muted>No effects picked for this scene.</Muted>
+                    ) : (
+                        !sound.running && <Muted>Play the sound to use effects.</Muted>
+                    )}
                 </div>
                 <Effects>
-                    {EFFECTS.map((fx) => (
+                    {offered.map((fx) => (
                         <li key={fx.key}>
                             <EffectButton
                                 type="button"

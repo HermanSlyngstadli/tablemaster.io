@@ -68,6 +68,7 @@ import {
     type SoundscapeSettings,
 } from '../soundscape/definitions'
 import { useSoundscape } from '../soundscape/useSoundscape'
+import { SWITCH_FADE } from '../soundscape/engine'
 
 /*
  * Soundscape as a deck (design board "4 · Pad deck with faders", phone boards
@@ -877,7 +878,13 @@ export const SoundscapePage = () => {
     const phone = useMediaQuery('(max-width: 767px)')
 
     const [settings, setSettings] = useState<SoundscapeSettings>(DEFAULT_SETTINGS)
-    const sound = useSoundscape(settings)
+    // Scene pads crossfade; sliders follow your hand.
+    const [fade, setFade] = useState(0)
+    const sound = useSoundscape(settings, { fade })
+    const switchTo = (next: SoundscapeSettings) => {
+        setFade(SWITCH_FADE)
+        setSettings(next)
+    }
     const { status, running } = sound
     // Signed out, scenes are kept in this browser.
     const [localSaved, setLocalSaved] = useState<Scene[]>(loadSaved)
@@ -942,6 +949,7 @@ export const SoundscapePage = () => {
         const row = library.findByCode(openCode)
         const scene = row && isSceneEntry(row) ? sceneFromEntry(row) : null
         if (scene) {
+            setFade(SWITCH_FADE)
             setSettings(scene.settings)
             setOpenError(null)
         } else {
@@ -949,7 +957,10 @@ export const SoundscapePage = () => {
         }
     }, [openCode, library.loading, library.findByCode])
 
-    const update = (patch: Partial<SoundscapeSettings>) => setSettings((s) => ({ ...s, ...patch }))
+    const update = (patch: Partial<SoundscapeSettings>) => {
+        setFade(0)
+        setSettings((s) => ({ ...s, ...patch }))
+    }
     const storm = stormPosition(settings)
     const stormStage = stageFor(STORM.stages, storm.position)
 
@@ -1224,7 +1235,7 @@ export const SoundscapePage = () => {
                 aria-pressed={active}
                 aria-label={options.code ? `${options.code} ${scene.name}` : undefined}
                 title={describeScene(scene.settings)}
-                onClick={() => setSettings(scene.settings)}
+                onClick={() => switchTo(scene.settings)}
             >
                 {options.code ? (
                     <PadKey aria-hidden>{options.code}</PadKey>
