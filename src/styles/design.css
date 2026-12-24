@@ -25,6 +25,31 @@
     --tm-on-plum: #f6eff3;
     --tm-on-plum-muted: #cbb9c4;
 
+    /* Deck: instrument tools (DESIGN.md, Deck colours). Same in both schemes. */
+    --tm-deck-body-top: #341529;
+    --tm-deck-body: #2a0f20;
+    --tm-deck-body-bottom: #240b1b;
+    --tm-deck-pad-top: #4a2a3e;
+    --tm-deck-pad: #3d2033;
+    --tm-deck-pad-hover-top: #553248;
+    --tm-deck-pad-hover: #47273c;
+    --tm-deck-display: #0e030a;
+    --tm-deck-display-line: #2a1222;
+    --tm-deck-display-edge: #4d2a40;
+    --tm-deck-row-lit: #2e1426;
+    --tm-deck-row-lit-edge: #5a3550;
+    --tm-deck-row-button: #3a1c30;
+    --tm-deck-well: #17121a;
+    --tm-deck-well-edge: #12040c;
+    --tm-deck-fader-track: #100c12;
+    --tm-deck-selected: #f6eff3;
+    --tm-deck-live: #7fdc9c;
+    --tm-deck-sky: #8ec5ff;
+    --tm-deck-ember: #ffc35c;
+    --tm-deck-rose: #f59ad0;
+    --tm-deck-error: #ffb4b4;
+    --tm-deck-error-wash: #3a1018;
+
     /* Corners */
     --tm-radius-key: 4px;
     --tm-radius-control: 6px;

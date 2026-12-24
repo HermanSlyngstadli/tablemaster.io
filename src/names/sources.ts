@@ -45,6 +45,7 @@ import {
     orcishPlace,
     pacificPlace,
 } from '../placeSynthCorpora'
+import * as creatureCorpora from '../creatureSynthCorpora'
 import { bigramSet, buildTables, generateBatch, normalizeName } from '../nameSynthEngine'
 
 // ---------------------------------------------------------------------------
@@ -76,14 +77,15 @@ export const PEOPLE: Record<string, Source> = {
     american: { label: 'American', group: 'Real-world inspired', list: american },
 }
 
+// People, Places and Creatures list the same languages in the same order, so
+// a style keeps its number key (1 is Elven everywhere) when the kind changes.
+// Styles a kind has only for itself come after them.
 export const PLACES: Record<string, Source> = {
     elven: { label: 'Elven', group: 'Fantasy', list: elvenPlace },
     dwarven: { label: 'Dwarven', group: 'Fantasy', list: dwarvenPlace },
     orcish: { label: 'Orcish', group: 'Fantasy', list: orcishPlace },
     gnomish: { label: 'Gnomish', group: 'Fantasy', list: gnomishPlace },
-    monstrous: { label: 'Dark & monstrous', group: 'Fantasy', list: monsterPlace },
     nordic: { label: 'Nordic', group: 'Real-world inspired', list: nordicPlace },
-    norwegianNature: { label: 'Norwegian nature', group: 'Real-world inspired', list: dyrPlace },
     norse: { label: 'Norse', group: 'Real-world inspired', list: norsePlace },
     angloSaxon: { label: 'Anglo-Saxon', group: 'Real-world inspired', list: angloSaxonPlace },
     germanic: { label: 'Germanic', group: 'Real-world inspired', list: germanicPlace },
@@ -98,14 +100,39 @@ export const PLACES: Record<string, Source> = {
     japanese: { label: 'Japanese', group: 'Real-world inspired', list: japanesePlace },
     malay: { label: 'Malay', group: 'Real-world inspired', list: malayPlace },
     american: { label: 'American', group: 'Real-world inspired', list: americanPlace },
+    // Places only, after the shared languages
+    monstrous: { label: 'Dark & monstrous', group: 'Fantasy', list: monsterPlace },
+    norwegianNature: { label: 'Norwegian nature', group: 'Real-world inspired', list: dyrPlace },
+}
+
+/*
+ * Creatures in every style: the style's folklore creatures (or, for the
+ * fantasy races, invented ones), weighted three to one over the style's
+ * people names. The creature list alone is too small to give a full batch at
+ * full faithfulness; mixed half and half, the names sound like people.
+ */
+const CREATURE_WEIGHT = 3
+const creatureList = (style: string, people: string[]) => {
+    const creatures = (creatureCorpora as Record<string, string[]>)[`${style}Creature`] ?? []
+    return [...Array<string[]>(CREATURE_WEIGHT).fill(creatures).flat(), ...people]
 }
 
 export const CREATURES: Record<string, Source> = {
+    ...Object.fromEntries(
+        Object.entries(PEOPLE).map(([style, { label, group, list }]) => [
+            style,
+            { label, group, list: creatureList(style, list) },
+        ])
+    ),
+    // Creatures only, after the shared languages
     monsters: { label: 'Monsters', group: 'Creatures', list: monster },
     animals: { label: 'Animals (Norwegian)', group: 'Creatures', list: dyr },
 }
 
-export const CATEGORIES: Record<CategoryKey, { label: string; sources: Record<string, Source>; defaultSource: string }> = {
+export const CATEGORIES: Record<
+    CategoryKey,
+    { label: string; sources: Record<string, Source>; defaultSource: string }
+> = {
     people: { label: 'People', sources: PEOPLE, defaultSource: 'elven' },
     places: { label: 'Places', sources: PLACES, defaultSource: 'nordic' },
     creatures: { label: 'Creatures', sources: CREATURES, defaultSource: 'monsters' },
@@ -134,7 +161,7 @@ export const CHANNELS: Channel[] = [
         min: 1,
         max: 3,
         step: 1,
-        defaultValue: 3,
+        defaultValue: 2,
         caption: 'How closely names follow the source. Lowered automatically if a style runs out of new names.',
     },
     {
@@ -152,7 +179,7 @@ export const CHANNELS: Channel[] = [
         min: 0,
         max: 1,
         step: 0.05,
-        defaultValue: 0,
+        defaultValue: 0.2,
         caption: 'Favours unusual letter combinations over common ones.',
     },
     {
@@ -179,7 +206,7 @@ export const CHANNELS: Channel[] = [
         min: 0,
         max: 0.9,
         step: 0.05,
-        defaultValue: 0,
+        defaultValue: 0.3,
         caption: 'Rejects names that sound too much like one specific source name.',
     },
     {
@@ -202,7 +229,15 @@ export const CHANNELS: Channel[] = [
     },
 ]
 
-export const DEFAULT_CHANNELS = Object.fromEntries(CHANNELS.map((c) => [c.key, c.defaultValue])) as Record<ChannelKey, number>
+// Defaults: middle faithfulness with some originality and rarity. Measured
+// over every style and kind, this fills a batch of 16 without falling back to
+// a looser order (full faithfulness fell back for 18 of 61 styles) and keeps
+// names further from any one source name. Originality above about 0.3 starts
+// emptying the shortest lists, such as Chinese.
+export const DEFAULT_CHANNELS = Object.fromEntries(CHANNELS.map((c) => [c.key, c.defaultValue])) as Record<
+    ChannelKey,
+    number
+>
 
 // Lengths are relative to the chosen style: place names run much longer than
 // people's names, so fixed letter counts made "Short" places nearly
@@ -258,4 +293,3 @@ export const quickNames = (list: string[], count: number, avoid: string[] = []):
     }
     return names
 }
-
