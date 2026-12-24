@@ -26,7 +26,7 @@ import { KeyedLink } from '../components/keys/KeyedLink'
 import {
     Display,
     DisplayNotice,
-    Fader,
+    Fader as DeckFader,
     Kbd,
     Pad,
     RadioPads,
@@ -589,6 +589,74 @@ const Shape = styled.div`
         grid-template-columns: minmax(0, 1fr);
     }
 `
+
+/*
+ * A slider that moves freely while it's dragged and changes the map only
+ * once it's let go, or, from the keyboard, once the keys rest for a moment:
+ * each change can mean generating the whole map again, which takes too long
+ * to do on every step of a drag.
+ */
+const SETTLE_MS = 350
+
+const Fader = ({ value, onChange, ...props }: React.ComponentProps<typeof DeckFader>) => {
+    const [draft, setDraft] = useState<number | null>(null)
+    const pending = useRef<number | null>(null)
+    const held = useRef(false)
+    const timer = useRef<number | undefined>(undefined)
+    const onChangeRef = useRef(onChange)
+    onChangeRef.current = onChange
+
+    const commit = () => {
+        window.clearTimeout(timer.current)
+        const next = pending.current
+        pending.current = null
+        if (next === null) return
+        // Let the slider show where it stopped before the map is worked out.
+        requestAnimationFrame(() =>
+            window.setTimeout(() => {
+                onChangeRef.current(next)
+                if (pending.current === null) setDraft(null)
+            })
+        )
+    }
+
+    // A change still waiting when the slider goes away (its popover closed) is kept.
+    useEffect(
+        () => () => {
+            window.clearTimeout(timer.current)
+            if (pending.current !== null) onChangeRef.current(pending.current)
+        },
+        []
+    )
+
+    return (
+        <div
+            style={{ display: 'contents' }}
+            onPointerDown={() => {
+                held.current = true
+                const release = () => {
+                    held.current = false
+                    window.removeEventListener('pointerup', release)
+                    window.removeEventListener('pointercancel', release)
+                    commit()
+                }
+                window.addEventListener('pointerup', release)
+                window.addEventListener('pointercancel', release)
+            }}
+        >
+            <DeckFader
+                {...props}
+                value={draft ?? value}
+                onChange={(next) => {
+                    pending.current = next
+                    setDraft(next)
+                    window.clearTimeout(timer.current)
+                    if (!held.current) timer.current = window.setTimeout(commit, SETTLE_MS)
+                }}
+            />
+        </div>
+    )
+}
 
 const FineTuneButton = styled(Pad)`
     display: inline-flex;
