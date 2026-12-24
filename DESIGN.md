@@ -189,11 +189,27 @@ A restrained palette: plum carries the frame, neutrals carry the work, and blue 
 - **Night Key** (#9cc7f2) on **Night Key Wash** (#1d2b3b): keyed links in the dark.
 - **Playing** (#8fd3a4): the "sound is playing" dot and label only.
 
+### Deck colours (instrument tools)
+Soundscape, the Name generator and run mode are drawn as instruments: plum pads, faders and a dark display. On these decks every colour has exactly one meaning, the same in every tool.
+- **Deck Body** (#2a0f20 to #341529), **Pad** (#3d2033 to #4a2a3e), **Display** (#0e030a), **Mixer Well** (#17121a): grounds.
+- **Live** (#7fdc9c): what is sounding or running now. Pause and Stop, a playing pad, audio meters, the session clock. Nothing else is green.
+- **Selected** (#f6eff3): the chosen option in a group (scene, Where, Kind, Length, Style) and the one main action on the screen, such as Generate. A lit off-white pad means "this one".
+- **Category colours** mark kinds of content, as a tinted icon or dot on an unlit pad, never as a selection:
+  - **Sky** (#8ec5ff): weather, water and places.
+  - **Ember** (#ffc35c): people and creatures.
+  - **Rose** (#f59ad0): magic and fantasy.
+- Unlit pads carry at most a faint (16%) category edge, so only lit pads draw the eye.
+- **The scene shows, the pads do.** People, places, shops and notes live in the scene (left side in run mode), because they change with each scene. Pads hold sound only: effects, ambiences and saved mixes. One-tap actions such as a name style or a dice roll live in Quick tools, which each GM can arrange per campaign.
+- **Maps are for the GM, and open inside the scene.** Players don't see maps (no player screen, no fog of war for now). A scene can hold several maps; in run mode the scene's header switches Scene | M6 | M7 (M cycles), with a green dot on the map the party is in. The map takes the left side, and the sound and Quick tools stay put. The room card docks under the map: Edit room (E) edits in place, Party moves here (Enter) moves the party, and stairs link to the room on the other map. Only the party's current room is stored, per map. The room bar shows the party's room, the rooms its doors lead to, and All rooms; G and a number jumps to any room.
+- **One map layout at every level.** World, city, building and dungeon maps share it: the map fills the screen, a floating box top-left holds breadcrumbs, title, key, one action and ⋯ (add a note, print or export, start a new map), Contents and Layers sit top-right, zoom bottom-right. Rooms and places live in Contents, grouped (by floor for buildings) and searchable. A selected room docks its card on the right; on world and city maps, where the place is a small point, the card points at it instead. Drafts share one bottom strip: presets, three faders and Fine-tune, with a line under "Use this map" saying what it keeps.
+- **Cards read first.** Something you have kept opens read-only with Edit (E). Something not kept yet opens with name choices and "Keep this place", with a line saying it gets a key and stays put.
+- Meters show real audio only: each layer's level read from its own gain node, with a short peak hold. Dark when paused, dark when a layer is silent or failed to load. A meter that just repeats its fader is decoration and is not allowed.
+
 ### State
 - **Warning Ink** (#7a4f00) on **Warning Wash** (#fbefd3): gaps in prep, such as a scene with no ambience.
 
 ### Named Rules
-**The Blue Means Key Rule.** Dungeon Map Blue appears only on keys and links. If something blue can't be clicked to reach a library entry or another page, it is the wrong colour.
+**The Blue Means Key Rule.** Dungeon Map Blue appears only on keys and links. If something blue can't be clicked to reach a library entry or another page, it is the wrong colour. The one exception is Sky on deck pads, which marks weather and places and is never used for text links.
 
 **The Earned Colour Rule.** Amber, red and green appear only where they carry meaning (a gap, an error, something playing), never as decoration.
 
@@ -274,3 +290,28 @@ Gently squared corners that read as precise rather than playful: 4px on keys and
 - **Don't** add a second typeface or fake bold; load the real weight.
 - **Don't** use a modal dialog to embed one tool in another.
 - **Don't** nest panels inside panels.
+
+## MVP scope
+
+**One job: run tonight's session from one screen.** Everything in the MVP serves the loop *prep scenes → run them at the table*. The larger concepts on the design canvas (map generators, mixer, Quick tools editor, cultures and kingdoms, combat, player screen) are the roadmap, not the MVP.
+
+### In the MVP
+
+- **Campaign home:** sessions in order, the next one on top, a Run button.
+- **Session prep:** scenes in order. A scene has a title, notes, people and places, sound, and optionally a map image.
+- **Library:** people (N) and places (L). Create, search, edit. Shops are places; ambience belongs to the scene.
+- **Name generator:** pick a style, results lead, Keep makes an N or L key. One dial at most (Familiar ↔ Surprising).
+- **Scene sound:** one ambience and up to six effects per scene, from a built-in library. Play/Pause, Stop, one volume.
+- **Map image:** upload a picture to a scene; it shows in run mode. No generators, no rooms, no layers.
+- **Run mode:** scene on the left (notes, people and places as cards, map image), sound pads and a dice row on the right, previous/next scene. Same screen on phone, one column.
+- **First run:** create a campaign, a first session and a first scene in one path.
+
+### Rules that carry over
+
+- Keys: only **N** and **L** in the MVP. Keys sit next to names and open the card.
+- The deck colour dictionary, the pad face, 44 px targets, 13 px minimum text.
+- The scene shows, the pads do: pads are sound only.
+
+### Later, in this order
+
+1. Customisable Quick tools · 2. Mixer and faders · 3. World map generator · 4. City, building and dungeon maps (M keys, rooms) · 5. Kingdoms, regions, cultures (C keys) · 6. Shops as their own type (S) · 7. Combat mode · 8. Player screen.

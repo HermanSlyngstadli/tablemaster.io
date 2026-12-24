@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useCampaign } from './CampaignContext'
 import { createEntry, deleteEntry, LibraryEntryChanges, LibraryRow, listEntries, NewLibraryEntry, updateEntry } from '../services/library'
 import { KeyCategory, keyCode } from '../components/keys/keys'
+import { isUploadedMap, removeMapFiles } from '../services/maps'
 
 /*
  * The current campaign's library, shared by the docked panel, the library
@@ -95,10 +96,17 @@ export const LibraryProvider = ({ children }: { children: React.ReactNode }) => 
         return row
     }, [])
 
-    const remove = useCallback(async (id: string) => {
-        await deleteEntry(id)
-        setEntries((list) => list.filter((e) => e.id !== id))
-    }, [])
+    const remove = useCallback(
+        async (id: string) => {
+            const row = entries.find((e) => e.id === id)
+            await deleteEntry(id)
+            setEntries((list) => list.filter((e) => e.id !== id))
+            // An uploaded map's picture goes with it. If that fails the file is
+            // only unreachable clutter: nothing points at it any more.
+            if (row && isUploadedMap(row)) await removeMapFiles(row).catch(() => undefined)
+        },
+        [entries]
+    )
 
     const findByCode = useCallback(
         (code: string) =>
