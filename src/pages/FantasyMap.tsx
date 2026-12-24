@@ -44,11 +44,11 @@ import { useCampaign } from '../contexts/CampaignContext'
 import { useLibrary } from '../contexts/LibraryContext'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { PLACES } from '../names/sources'
-import { defaultMapConfig, generateMap, MapConfig } from '../mapgen/generate'
+import { defaultMapConfig, MapConfig } from '../mapgen/generate'
 import { TemplateName, TEMPLATES } from '../mapgen/heightmap'
 import { randomSeed } from '../mapgen/rng'
 import { defaultRenderOptions, RenderOptions } from '../mapgen/renderOptions'
-import { useMapLayers } from '../mapgen/useMapLayers'
+import { useGeneratedMap } from '../mapgen/useGeneratedMap'
 import { CultureEdit, MapEdits, neighbouringKingdoms, nextKingdomId } from '../mapgen/politics'
 import { NamingStyle, resolveNamingStyle } from '../mapgen/naming'
 import { basisFromStyle, NameBasis, nameIdeas } from '../mapgen/nameIdeas'
@@ -811,8 +811,12 @@ export const FantasyMap = () => {
         }
     }, [menuOpen])
 
-    // The land only regenerates when its dials change; people and layers only redraw.
-    const model = useMemo(() => generateMap(config), [config])
+    // Kept settlements keep their names when a culture's naming style changes.
+    const keptCells = useMemo(() => new Set(places.map((p) => p.cell)), [places])
+    // Made in a worker: the land only regenerates when its dials change, people
+    // and layers only from the stage that changed.
+    const map = useGeneratedMap(config, renderOptions, edits, keptCells)
+    const { model, layers } = map
 
     // /map/fantasy?open=M3 opens a saved map once the library has loaded.
     const openCode = searchParams.get('open')?.toUpperCase() ?? null
@@ -1039,9 +1043,6 @@ export const FantasyMap = () => {
 
     // --- Kingdoms, regions and cultures ------------------------------------------------
 
-    // Kept settlements keep their names when a culture's naming style changes.
-    const keptCells = useMemo(() => new Set(places.map((p) => p.cell)), [places])
-    const layers = useMapLayers(model, renderOptions, edits, keptCells)
     const { politics, provinces, settlements } = layers
 
     const entryById = (id: string | null) => (id ? library.entries.find((e) => e.id === id) ?? null : null)
@@ -1870,8 +1871,9 @@ export const FantasyMap = () => {
     const canvas = (
         <MapCanvas
             model={model}
-            renderOptions={renderOptions}
+            renderOptions={map.options}
             layers={layers}
+            generating={map.generating}
             kingdomNames={kingdomNames}
             highlight={highlight}
             onPickArea={onPickArea}

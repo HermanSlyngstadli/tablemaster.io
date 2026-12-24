@@ -1,7 +1,7 @@
 import { MapModel } from '../../mapgen/generate'
 import { colorForBiomeCell, colorForCell, SHALLOW_WATER_COLOR } from '../../mapgen/colors'
 import { RenderOptions } from '../../mapgen/renderOptions'
-import { MapLayers } from '../../mapgen/useMapLayers'
+import { MapLayers } from '../../mapgen/layers'
 
 /*
  * The map as pictures, so panning and zooming stay smooth.

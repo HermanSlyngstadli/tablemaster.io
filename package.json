@@ -7,7 +7,8 @@
         "dev": "vite --mode development",
         "build": "tsc && vite build --mode production",
         "preview": "vite preview",
-        "lint": "eslint . --ext .ts,.tsx"
+        "lint": "eslint . --ext .ts,.tsx",
+        "check:map": "esbuild scripts/mapDeterminism/check.ts --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/map-check.mjs && node node_modules/.cache/map-check.mjs"
     },
     "dependencies": {
         "@digdir/designsystemet-css": "^1.9.0",

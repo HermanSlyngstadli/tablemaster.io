@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import styled from 'styled-components'
-import { Minus, Plus } from 'lucide-react'
+import styled, { keyframes } from 'styled-components'
+import { LoaderCircle, Minus, Plus } from 'lucide-react'
 import { Pad } from '../deck/Deck'
 import { MapModel } from '../../mapgen/generate'
-import { smoothPath, traceCoastline } from '../../mapgen/coastline'
 import { BIOME_LABELS } from '../../mapgen/climate'
 import { Settlement, SettlementTier } from '../../mapgen/settlements'
 import { PointOfInterest, POI_GLYPHS, POI_LABELS, POI_FLAVOR } from '../../mapgen/pointsOfInterest'
 import { resolveNamingStyle } from '../../mapgen/naming'
 import { RenderOptions } from '../../mapgen/renderOptions'
-import { MapLayers } from '../../mapgen/useMapLayers'
+import { MapLayers } from '../../mapgen/layers'
 import { outline } from '../../mapgen/politics'
 import type { NamingStyle } from '../../mapgen/naming'
 import { KeyedLink } from '../keys/KeyedLink'
@@ -213,7 +212,7 @@ export type MapHighlight = { kind: 'kingdom' | 'province' | 'culture'; id: numbe
 type MapCanvasProps = {
     model: MapModel
     renderOptions: RenderOptions
-    /** From useMapLayers, so the page and the canvas share one set of kingdoms. */
+    /** From the page's useGeneratedMap, so the page and the canvas share one set of kingdoms. */
     layers: MapLayers
     /** Kept kingdoms' names from the library, by kingdom id. */
     kingdomNames?: Map<number, string>
@@ -231,7 +230,52 @@ type MapCanvasProps = {
     zoomButtons?: boolean
     /** Told how many settlements are drawn and how many have a library name. */
     onSettlementCount?: (count: { total: number; named: number }) => void
+    /** A new map is being made; this one stays up until it's ready. */
+    generating?: boolean
 }
+
+const fadeIn = keyframes`
+    to {
+        opacity: 1;
+    }
+`
+
+const spin = keyframes`
+    to {
+        transform: rotate(360deg);
+    }
+`
+
+// Shown only if making the map takes a moment, so quick changes don't flash it.
+const Generating = styled.div`
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    z-index: 3;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--tm-deck-display);
+    box-shadow: 0 0 0 1px var(--tm-deck-display-edge);
+    font-size: 14px;
+    color: var(--tm-on-plum-muted);
+    pointer-events: none;
+    opacity: 0;
+    animation: ${fadeIn} 150ms ease-out 250ms forwards;
+
+    svg {
+        animation: ${spin} 900ms linear infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        svg {
+            animation: none;
+        }
+    }
+`
 
 const ZoomButtons = styled.div`
     position: absolute;
@@ -263,6 +307,7 @@ export const MapCanvas = ({
     namingHint,
     zoomButtons = false,
     onSettlementCount,
+    generating = false,
 }: MapCanvasProps) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -276,11 +321,7 @@ export const MapCanvas = ({
 
     // Derived purely from the model + a cosmetic smoothing amount — never
     // triggers a terrain regeneration, only a redraw.
-    const coastline = useMemo(() => {
-        const { graph, heights, config } = model
-        const paths = traceCoastline(graph, (cell) => heights[cell] >= config.seaLevel)
-        return paths.map((path) => smoothPath(path, renderOptions.coastlineSmoothing))
-    }, [model, renderOptions.coastlineSmoothing])
+    const { coastline } = layers
 
     const { riverCells, climate, regions, states, settlements, pointsOfInterest, provinces, politics } = layers
 
@@ -874,6 +915,12 @@ export const MapCanvas = ({
                     </ul>
                 )}
             </div>
+            {generating && (
+                <Generating role="status">
+                    <LoaderCircle size={16} aria-hidden />
+                    Generating…
+                </Generating>
+            )}
             {zoomButtons && (
                 <ZoomButtons>
                     <ZoomButton aria-label="Zoom in" onClick={() => zoomBy(1.4)}>
