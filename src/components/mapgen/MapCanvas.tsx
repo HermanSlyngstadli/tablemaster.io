@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components'
+import { Minus, Plus } from 'lucide-react'
+import { Pad } from '../deck/Deck'
 import { MapModel } from '../../mapgen/generate'
 import { colorForBiomeCell, colorForCell, SHALLOW_WATER_COLOR } from '../../mapgen/colors'
 import { smoothPath, traceCoastline } from '../../mapgen/coastline'
@@ -8,7 +10,13 @@ import { computeClimate, defaultClimateOptions, BIOME_LABELS } from '../../mapge
 import { pickSettlementSites, nameSettlements, Settlement, SettlementTier } from '../../mapgen/settlements'
 import { generateRegions } from '../../mapgen/regions'
 import { generateStates } from '../../mapgen/states'
-import { placePointsOfInterest, PointOfInterest, POI_GLYPHS, POI_LABELS, POI_FLAVOR } from '../../mapgen/pointsOfInterest'
+import {
+    placePointsOfInterest,
+    PointOfInterest,
+    POI_GLYPHS,
+    POI_LABELS,
+    POI_FLAVOR,
+} from '../../mapgen/pointsOfInterest'
 import { generateRoads } from '../../mapgen/roads'
 import { resolveNamingStyle } from '../../mapgen/naming'
 import { createRng } from '../../mapgen/rng'
@@ -141,11 +149,12 @@ const Container = styled.div`
 
 const InfoPanel = styled.div`
     position: absolute;
-    top: 16px;
+    /* The page can move the card below its own controls */
+    top: var(--map-card-top, 16px);
     right: 16px;
     width: 260px;
     max-width: calc(100% - 32px);
-    max-height: calc(100% - 32px);
+    max-height: calc(100% - var(--map-card-top, 16px) - 16px);
     overflow-y: auto;
     background: var(--panel-bg-color);
     border-radius: var(--panel-border-radius);
@@ -220,7 +229,13 @@ function clampAxis(pos: number, contentSize: number, viewportSize: number): numb
     return Math.min(0, Math.max(viewportSize - contentSize, pos))
 }
 
-function clampTransform(t: Transform, viewportWidth: number, viewportHeight: number, mapWidth: number, mapHeight: number): Transform {
+function clampTransform(
+    t: Transform,
+    viewportWidth: number,
+    viewportHeight: number,
+    mapWidth: number,
+    mapHeight: number
+): Transform {
     return {
         scale: t.scale,
         x: clampAxis(t.x, mapWidth * t.scale, viewportWidth),
@@ -236,9 +251,38 @@ type MapCanvasProps = {
     onNamePlace?: (place: PlaceToName) => void
     /** Shown in a settlement's card when onNamePlace is left out. */
     namingHint?: string
+    /** Shows + and − zoom buttons in the bottom right corner. */
+    zoomButtons?: boolean
+    /** Told how many settlements are drawn and how many have a library name. */
+    onSettlementCount?: (count: { total: number; named: number }) => void
 }
 
-export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHint }: MapCanvasProps) => {
+const ZoomButtons = styled.div`
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+`
+
+const ZoomButton = styled(Pad)`
+    width: 44px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+`
+
+export const MapCanvas = ({
+    model,
+    renderOptions,
+    places,
+    onNamePlace,
+    namingHint,
+    zoomButtons = false,
+    onSettlementCount,
+}: MapCanvasProps) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, scale: 1 })
@@ -323,11 +367,11 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
     // RNG stream decorrelated from the terrain pipeline's own.
     const settlementSites = useMemo(() => {
         const { graph, heights, config } = model
-        const rng = createRng(config.seed + 104729)
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 104729)
         return pickSettlementSites(graph, heights, config.seaLevel, rivers, rng, {
             count: renderOptions.settlementCount,
         })
-    }, [model, rivers, renderOptions.settlementCount])
+    }, [model, rivers, renderOptions.settlementCount, renderOptions.peopleSeed])
 
     // Connects cities/towns to their nearest few others by cost-weighted
     // path over terrain. Only needs site locations/tiers, not names, so it
@@ -344,9 +388,9 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
     // any cell no state claims, so this needs to exist even while hidden.
     const regions = useMemo(() => {
         const { graph, heights, config } = model
-        const rng = createRng(config.seed + 224737)
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 224737)
         return generateRegions(graph, heights, config.seaLevel, climate.biome, rng, renderOptions.regionCount)
-    }, [model, climate, renderOptions.regionCount])
+    }, [model, climate, renderOptions.regionCount, renderOptions.peopleSeed])
 
     // Kingdoms — capitals are just the existing "city"-tier settlement
     // sites, so political power lands wherever placement already decided
@@ -355,9 +399,9 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
     // settlement/POI inside its territory sound consistent.
     const states = useMemo(() => {
         const { graph, heights, config } = model
-        const rng = createRng(config.seed + 71317)
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 71317)
         return generateStates(graph, heights, config.seaLevel, settlementSites, rng, renderOptions.stateCount)
-    }, [model, settlementSites, renderOptions.stateCount])
+    }, [model, settlementSites, renderOptions.stateCount, renderOptions.peopleSeed])
 
     // Now that states and regions exist, every site can resolve a style —
     // state's wins, region's is the fallback — and settlements actually get
@@ -365,7 +409,7 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
     // stream.
     const settlements = useMemo(() => {
         const { config } = model
-        const rng = createRng(config.seed + 32452867)
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 32452867)
         const stateStyles = states.states.map((s) => s.namingStyle)
         const regionStyles = regions.regions.map((r) => r.namingStyle)
         return nameSettlements(
@@ -373,10 +417,17 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
             (cell) => resolveNamingStyle(cell, states.owner, stateStyles, regions.owner, regionStyles),
             rng
         )
-    }, [model, settlementSites, states, regions])
+    }, [model, settlementSites, states, regions, renderOptions.peopleSeed])
 
     // What a settlement is called on the map: its library name, if it has one.
     const placeEntry = (settlement: Settlement) => places?.get(placeKey(settlement.cell, settlement.name))
+
+    useEffect(() => {
+        onSettlementCount?.({
+            total: settlements.length,
+            named: settlements.filter((s) => places?.has(placeKey(s.cell, s.name))).length,
+        })
+    }, [settlements, places, onSettlementCount])
     const shownName = (settlement: Settlement) => placeEntry(settlement)?.name ?? settlement.name
 
     // Dungeons, ruins, shrines, camps, landmarks — scored per-type against
@@ -388,25 +439,45 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
     const pointsOfInterest = useMemo(() => {
         if (!renderOptions.showPois) return []
         const { graph, heights, config } = model
-        const rng = createRng(config.seed + 15485863)
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 15485863)
         const stateStyles = states.states.map((s) => s.namingStyle)
         const regionStyles = regions.regions.map((r) => r.namingStyle)
         return placePointsOfInterest(graph, heights, config.seaLevel, climate.biome, rivers, settlementSites, rng, {
             count: renderOptions.poiCount,
             styleFor: (cell) => resolveNamingStyle(cell, states.owner, stateStyles, regions.owner, regionStyles),
         })
-    }, [model, climate, rivers, settlementSites, states, regions, renderOptions.poiCount, renderOptions.showPois])
+    }, [
+        model,
+        climate,
+        rivers,
+        settlementSites,
+        states,
+        regions,
+        renderOptions.poiCount,
+        renderOptions.showPois,
+        renderOptions.peopleSeed,
+    ])
+
+    // A card describes one settlement; new land or new people may have moved it.
+    useEffect(() => setSelected(null), [model, renderOptions.peopleSeed])
+
+    // Whether the view is still the fitted one: until someone pans or zooms,
+    // a resize (the settings bar going away, say) fits the map again.
+    const fitted = useRef(true)
+    const fitTransform = (container: HTMLElement): Transform => {
+        const scale =
+            Math.min(container.clientWidth / model.graph.width, container.clientHeight / model.graph.height) * 0.95
+        const x = (container.clientWidth - model.graph.width * scale) / 2
+        const y = (container.clientHeight - model.graph.height * scale) / 2
+        return { x, y, scale }
+    }
 
     // Fit the newly generated map into view whenever the model changes.
     useEffect(() => {
         const container = containerRef.current
         if (!container) return
-
-        const scale =
-            Math.min(container.clientWidth / model.graph.width, container.clientHeight / model.graph.height) * 0.95
-        const x = (container.clientWidth - model.graph.width * scale) / 2
-        const y = (container.clientHeight - model.graph.height * scale) / 2
-        setTransform({ x, y, scale })
+        fitted.current = true
+        setTransform(fitTransform(container))
     }, [model])
 
     // The info card is a snapshot, not a live reference — close it whenever
@@ -668,8 +739,19 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
             // edge — snap it back in bounds. Bails out to the same object
             // when nothing needs correcting, so this doesn't cause an
             // unnecessary re-render on every resize tick.
+            if (fitted.current) {
+                const fit = fitTransform(container)
+                setTransform((t) => (t.x === fit.x && t.y === fit.y && t.scale === fit.scale ? t : fit))
+                return
+            }
             setTransform((t) => {
-                const clamped = clampTransform(t, container.clientWidth, container.clientHeight, model.graph.width, model.graph.height)
+                const clamped = clampTransform(
+                    t,
+                    container.clientWidth,
+                    container.clientHeight,
+                    model.graph.width,
+                    model.graph.height
+                )
                 return clamped.x === t.x && clamped.y === t.y ? t : clamped
             })
         })
@@ -701,8 +783,25 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
         renderOptions.showPois,
     ])
 
+    // The + and − buttons zoom around the middle of the view.
+    const zoomBy = (factor: number) => {
+        const rect = canvasRef.current?.getBoundingClientRect()
+        if (!rect) return
+        fitted.current = false
+        const cx = rect.width / 2
+        const cy = rect.height / 2
+        setTransform((t) => {
+            const newScale = Math.min(8, Math.max(0.2, t.scale * factor))
+            const mapX = (cx - t.x) / t.scale
+            const mapY = (cy - t.y) / t.scale
+            const next = { scale: newScale, x: cx - mapX * newScale, y: cy - mapY * newScale }
+            return clampTransform(next, rect.width, rect.height, model.graph.width, model.graph.height)
+        })
+    }
+
     const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
         e.preventDefault()
+        fitted.current = false
         const rect = e.currentTarget.getBoundingClientRect()
         const factor = e.deltaY < 0 ? 1.1 : 0.9
         const cx = e.clientX - rect.left
@@ -751,7 +850,12 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
 
     const buildSettlementInfo = (settlement: Settlement): MarkerInfo => ({
         title: settlement.name,
-        place: { cell: settlement.cell, tier: settlement.tier, name: settlement.name, style: styleFor(settlement.cell) },
+        place: {
+            cell: settlement.cell,
+            tier: settlement.tier,
+            name: settlement.name,
+            style: styleFor(settlement.cell),
+        },
         subtitle: `${capitalize(settlement.tier)} · population ~${estimatePopulation(
             settlement.cell,
             settlement.tier
@@ -774,6 +878,7 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
     const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
         const origin = dragOrigin.current
         if (!origin) return
+        fitted.current = false
         const rect = e.currentTarget.getBoundingClientRect()
         setTransform((t) => {
             const next = { ...t, x: e.clientX - origin.x, y: e.clientY - origin.y }
@@ -878,6 +983,16 @@ export const MapCanvas = ({ model, renderOptions, places, onNamePlace, namingHin
                     </ul>
                 )}
             </div>
+            {zoomButtons && (
+                <ZoomButtons>
+                    <ZoomButton aria-label="Zoom in" onClick={() => zoomBy(1.4)}>
+                        <Plus size={18} aria-hidden />
+                    </ZoomButton>
+                    <ZoomButton aria-label="Zoom out" onClick={() => zoomBy(1 / 1.4)}>
+                        <Minus size={18} aria-hidden />
+                    </ZoomButton>
+                </ZoomButtons>
+            )}
             {selected && (
                 <InfoPanel id="map-marker-card">
                     <InfoPanelHeader>
