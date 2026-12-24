@@ -3,7 +3,6 @@ import styled from 'styled-components'
 import { Minus, Plus } from 'lucide-react'
 import { Pad } from '../deck/Deck'
 import { MapModel } from '../../mapgen/generate'
-import { colorForBiomeCell, colorForCell, SHALLOW_WATER_COLOR } from '../../mapgen/colors'
 import { smoothPath, traceCoastline } from '../../mapgen/coastline'
 import { BIOME_LABELS } from '../../mapgen/climate'
 import { Settlement, SettlementTier } from '../../mapgen/settlements'
@@ -16,6 +15,7 @@ import type { NamingStyle } from '../../mapgen/naming'
 import { KeyedLink } from '../keys/KeyedLink'
 import { KeyedEntry } from '../keys/keys'
 import { Button } from '../Button'
+import { buildScene, drawPicture, intersect, mapRect, paintPicture, Picture, pictureFits, Transform } from './mapScene'
 
 /** A settlement as the naming panel needs it. */
 export type PlaceToName = { cell: number; tier: SettlementTier; name: string; style: NamingStyle }
@@ -29,31 +29,6 @@ export type PlaceToName = { cell: number; tier: SettlementTier; name: string; st
 export type PlaceNames = Map<string, KeyedEntry>
 
 export const placeKey = (cell: number, generatedName: string) => `${cell}:${generatedName}`
-
-// A different tone from both the ocean (SHALLOW_WATER_COLOR) and the old
-// river color — lakes read as a distinct freshwater body, not just "more
-// ocean" or "a wide river."
-const LAKE_COLOR = '#2f6690'
-
-// Running per-owner centroid accumulator, shared by the region and state
-// label passes — built during the main cell loop (which already visits
-// every cell once) instead of a second pass just to average positions.
-type Centroids = Map<number, { x: number; y: number; count: number }>
-
-function accumulateCentroid(sums: Centroids, id: number, x: number, y: number) {
-    const s = sums.get(id) ?? { x: 0, y: 0, count: 0 }
-    s.x += x
-    s.y += y
-    s.count += 1
-    sums.set(id, s)
-}
-
-// Pixel width for a river segment given its accumulated flux, in map units
-// (divided by scale at draw time, same as the coastline stroke, so it stays
-// a constant screen width regardless of zoom).
-function riverWidth(flux: number): number {
-    return Math.min(6, Math.max(0.6, Math.sqrt(flux) * 0.25))
-}
 
 // Three visibly distinct marker sizes — a handful of prominent cities, a
 // mid band of towns, and villages small and faint enough not to clutter the
@@ -209,8 +184,6 @@ const InfoPanelPlace = styled.div`
     }
 `
 
-type Transform = { x: number; y: number; scale: number }
-
 // Clamps one axis of the pan offset so the map's content rectangle always
 // covers the viewport when it's bigger than the viewport (no blank margin
 // past either edge), or sits centered when it's smaller (nowhere useful to
@@ -293,7 +266,10 @@ export const MapCanvas = ({
 }: MapCanvasProps) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
-    const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, scale: 1 })
+    // The view lives in a ref, not state: panning and zooming repaint the
+    // canvas on the next animation frame without re-rendering React.
+    const transformRef = useRef<Transform>({ x: 0, y: 0, scale: 1 })
+    const viewSize = useRef({ width: 0, height: 0, dpr: 1 })
     const dragOrigin = useRef<{ x: number; y: number } | null>(null)
     const pointerDownScreen = useRef<{ x: number; y: number } | null>(null)
     const [selected, setSelected] = useState<MarkerInfo | null>(null)
@@ -306,20 +282,7 @@ export const MapCanvas = ({
         return paths.map((path) => smoothPath(path, renderOptions.coastlineSmoothing))
     }, [model, renderOptions.coastlineSmoothing])
 
-    const {
-        rivers,
-        lakes,
-        lakeCells,
-        riverCells,
-        climate,
-        roads,
-        regions,
-        states,
-        settlements,
-        pointsOfInterest,
-        provinces,
-        politics,
-    } = layers
+    const { riverCells, climate, regions, states, settlements, pointsOfInterest, provinces, politics } = layers
 
     const kingdomName = (id: number) => kingdomNames?.get(id) ?? politics.byId.get(id)?.name ?? 'Unclaimed'
 
@@ -355,21 +318,192 @@ export const MapCanvas = ({
     // Whether the view is still the fitted one: until someone pans or zooms,
     // a resize (the settings bar going away, say) fits the map again.
     const fitted = useRef(true)
-    const fitTransform = (container: HTMLElement): Transform => {
-        const scale =
-            Math.min(container.clientWidth / model.graph.width, container.clientHeight / model.graph.height) * 0.95
-        const x = (container.clientWidth - model.graph.width * scale) / 2
-        const y = (container.clientHeight - model.graph.height * scale) / 2
-        return { x, y, scale }
+
+    // The map-space drawing as a few batched paths, rebuilt only when what's
+    // drawn changes, never for a pan or zoom.
+    const scene = useMemo(
+        () => buildScene(model, renderOptions, layers, coastline),
+        [
+            model,
+            coastline,
+            layers.rivers,
+            layers.lakeCells,
+            layers.roads,
+            layers.climate,
+            layers.regions,
+            layers.politics,
+            layers.provinces,
+            renderOptions.showCellBorders,
+            renderOptions.showCoastline,
+            renderOptions.showRivers,
+            renderOptions.showLakes,
+            renderOptions.showRoads,
+            renderOptions.showBiomes,
+            renderOptions.showRegions,
+            renderOptions.showStates,
+            renderOptions.showProvinces,
+        ]
+    )
+
+    // Where each culture's, kingdom's and region's label goes: the middle of its cells.
+    const labelSpots = useMemo(() => {
+        const { graph } = model
+        const middles = (owner: Int32Array) => {
+            const sums = new Map<number, { x: number; y: number; count: number }>()
+            for (let i = 0; i < graph.cellCount; i++) {
+                const poly = graph.polygons[i]
+                if (!poly || poly.length < 3 || owner[i] === -1) continue
+                const sum = sums.get(owner[i]) ?? { x: 0, y: 0, count: 0 }
+                sum.x += graph.points[i][0]
+                sum.y += graph.points[i][1]
+                sum.count += 1
+                sums.set(owner[i], sum)
+            }
+            return new Map([...sums].map(([id, sum]) => [id, { x: sum.x / sum.count, y: sum.y / sum.count }]))
+        }
+        return {
+            cultures: middles(regions.owner),
+            kingdoms: middles(politics.owner),
+            regions: middles(provinces.owner),
+        }
+    }, [model, regions, politics, provinces])
+
+    const highlightPath = useMemo(() => {
+        if (highlightPaths.length === 0) return null
+        const path = new Path2D()
+        for (const line of highlightPaths) {
+            if (line.length < 2) continue
+            path.moveTo(line[0][0], line[0][1])
+            for (let p = 1; p < line.length; p++) path.lineTo(line[p][0], line[p][1])
+        }
+        return path
+    }, [highlightPaths])
+
+    // Cached pictures of the scene: the whole map as fitted, and a sharp one
+    // of the view (plus a margin) once a pan or zoom settles.
+    const wholeMap = useRef<Picture | null>(null)
+    const viewPicture = useRef<Picture | null>(null)
+    const latest = useRef({ model, scene })
+    latest.current = { model, scene }
+
+    const fitFor = (width: number, height: number): Transform => {
+        const { graph } = latest.current.model
+        const scale = Math.min(width / graph.width, height / graph.height) * 0.95
+        return { scale, x: (width - graph.width * scale) / 2, y: (height - graph.height * scale) / 2 }
     }
+    const clampToView = (t: Transform) => {
+        const { graph } = latest.current.model
+        return clampTransform(t, viewSize.current.width, viewSize.current.height, graph.width, graph.height)
+    }
+
+    const paintWholeMap = () => {
+        const { width, height, dpr } = viewSize.current
+        if (!width || !height) return
+        const { model: m, scene: sc } = latest.current
+        const fit = fitFor(width, height)
+        wholeMap.current = paintPicture(
+            sc,
+            fit,
+            mapRect(fit, m.graph.width, m.graph.height, dpr),
+            dpr,
+            wholeMap.current
+        )
+    }
+
+    const paintView = () => {
+        const { width, height, dpr } = viewSize.current
+        const { model: m, scene: sc } = latest.current
+        const t = transformRef.current
+        const screen = { left: 0, top: 0, width: Math.floor(width * dpr), height: Math.floor(height * dpr) }
+        const onMap = mapRect(t, m.graph.width, m.graph.height, dpr)
+        const needed = intersect(screen, onMap)
+        if (!needed || pictureFits(wholeMap.current, t, needed, dpr)) {
+            viewPicture.current = null
+            return
+        }
+        if (pictureFits(viewPicture.current, t, needed, dpr)) return
+        // A margin around the view, so a short pan stays sharp.
+        const mx = Math.round(screen.width / 4)
+        const my = Math.round(screen.height / 4)
+        const area = intersect(
+            { left: -mx, top: -my, width: screen.width + 2 * mx, height: screen.height + 2 * my },
+            onMap
+        )
+        viewPicture.current = area ? paintPicture(sc, t, area, dpr, viewPicture.current) : null
+    }
+
+    // Frames are drawn on the next animation frame, at most one per frame.
+    const frame = useRef(0)
+    const paintFrameRef = useRef<() => void>(() => undefined)
+    const schedulePaint = () => {
+        if (frame.current) return
+        frame.current = requestAnimationFrame(() => {
+            frame.current = 0
+            paintFrameRef.current()
+        })
+    }
+
+    // When a pan or zoom stops for a moment, the view is drawn again sharp.
+    const settleTimer = useRef<number | undefined>(undefined)
+    const setView = (next: Transform) => {
+        fitted.current = false
+        transformRef.current = clampToView(next)
+        schedulePaint()
+        window.clearTimeout(settleTimer.current)
+        settleTimer.current = window.setTimeout(() => {
+            paintView()
+            schedulePaint()
+        }, 150)
+    }
+
+    // The canvas is sized here only, never while drawing.
+    useEffect(() => {
+        const canvas = canvasRef.current
+        const container = containerRef.current
+        if (!canvas || !container) return
+        const resize = () => {
+            const dpr = window.devicePixelRatio || 1
+            const width = container.clientWidth
+            const height = container.clientHeight
+            viewSize.current = { width, height, dpr }
+            canvas.width = Math.floor(width * dpr)
+            canvas.height = Math.floor(height * dpr)
+            // A resize can leave a pan showing blank space past the map's
+            // edge, so it's clamped; a fitted view is fitted again.
+            transformRef.current = fitted.current ? fitFor(width, height) : clampToView(transformRef.current)
+            paintWholeMap()
+            paintView()
+            // Resizing cleared the canvas, so draw now rather than next frame.
+            paintFrameRef.current()
+        }
+        resize()
+        const observer = new ResizeObserver(resize)
+        observer.observe(container)
+        return () => {
+            observer.disconnect()
+            cancelAnimationFrame(frame.current)
+            frame.current = 0
+            window.clearTimeout(settleTimer.current)
+        }
+    }, [])
 
     // Fit the newly generated map into view whenever the model changes.
     useEffect(() => {
-        const container = containerRef.current
-        if (!container) return
+        const { width, height } = viewSize.current
         fitted.current = true
-        setTransform(fitTransform(container))
+        if (width && height) transformRef.current = fitFor(width, height)
     }, [model])
+
+    // New data: draw the pictures again.
+    useEffect(() => {
+        paintWholeMap()
+        viewPicture.current = null
+        paintView()
+        schedulePaint()
+    }, [scene])
+
+    // Labels, markers and the outline follow every render.
+    useEffect(() => schedulePaint())
 
     // The info card is a snapshot, not a live reference — close it whenever
     // the underlying settlement/POI data could have shifted out from under
@@ -379,396 +513,175 @@ export const MapCanvas = ({
         setSelected(null)
     }, [model, settlements, pointsOfInterest])
 
-    useEffect(() => {
+    paintFrameRef.current = () => {
         const canvas = canvasRef.current
-        const container = containerRef.current
-        if (!canvas || !container) return
+        const ctx = canvas?.getContext('2d')
+        if (!canvas || !ctx) return
+        const { dpr } = viewSize.current
+        const transform = transformRef.current
 
-        const draw = () => {
-            const ctx = canvas.getContext('2d')
-            if (!ctx) return
-            const dpr = window.devicePixelRatio || 1
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.globalAlpha = 1
+        ctx.setLineDash([])
+        ctx.fillStyle = '#0d2740'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        if (wholeMap.current) drawPicture(ctx, wholeMap.current, transform, dpr)
+        if (viewPicture.current) drawPicture(ctx, viewPicture.current, transform, dpr)
 
-            canvas.width = container.clientWidth * dpr
-            canvas.height = container.clientHeight * dpr
+        // The picked kingdom or region: ember, over everything else.
+        ctx.lineJoin = 'round'
+        ctx.lineCap = 'round'
+        if (highlightPath) {
+            ctx.setTransform(dpr * transform.scale, 0, 0, dpr * transform.scale, dpr * transform.x, dpr * transform.y)
+            ctx.strokeStyle = '#ffc35c'
+            ctx.lineWidth = 3.5 / transform.scale
+            ctx.stroke(highlightPath)
+        }
 
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-            ctx.fillStyle = '#0d2740'
-            ctx.fillRect(0, 0, container.clientWidth, container.clientHeight)
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        // Drawn in screen space, not the scaled/translated map space above —
+        // markers stay a fixed size and labels stay legible at any zoom
+        // level instead of shrinking to nothing or ballooning with it.
+        if (renderOptions.showRegions) {
+            ctx.font = 'italic 15px serif'
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            for (const region of regions.regions) {
+                const c = labelSpots.cultures.get(region.id)
+                if (!c) continue
+                const screenX = c.x * transform.scale + transform.x
+                const screenY = c.y * transform.scale + transform.y
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
+                ctx.lineWidth = 3
+                const label = politics.cultures[region.id]?.name ?? region.name
+                ctx.strokeText(label, screenX, screenY)
+                ctx.fillStyle = 'rgba(35, 30, 20, 0.85)'
+                ctx.fillText(label, screenX, screenY)
+            }
+            ctx.textAlign = 'start'
+        }
 
-            ctx.save()
-            ctx.translate(transform.x, transform.y)
-            ctx.scale(transform.scale, transform.scale)
+        if (renderOptions.showProvinces) {
+            ctx.font = '600 11px sans-serif'
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            for (const province of provinces.provinces) {
+                const c = labelSpots.regions.get(province.id)
+                if (!c) continue
+                const screenX = c.x * transform.scale + transform.x
+                const screenY = c.y * transform.scale + transform.y + (renderOptions.showStates ? 16 : 0)
+                const label = province.name.toUpperCase()
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
+                ctx.lineWidth = 3
+                ctx.strokeText(label, screenX, screenY)
+                ctx.fillStyle = 'rgba(30, 25, 20, 0.85)'
+                ctx.fillText(label, screenX, screenY)
+            }
+            ctx.textAlign = 'start'
+        }
 
-            const { graph, heights, config } = model
-            const regionCentroids: Centroids = new Map()
-            const stateCentroids: Centroids = new Map()
-            const provinceCentroids: Centroids = new Map()
+        if (renderOptions.showStates) {
+            ctx.font = 'bold 16px serif'
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            for (const kingdom of politics.kingdoms) {
+                const c = labelSpots.kingdoms.get(kingdom.id)
+                if (!c) continue
+                const screenX = c.x * transform.scale + transform.x
+                const screenY = c.y * transform.scale + transform.y
+                const label = kingdomName(kingdom.id).toUpperCase()
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+                ctx.lineWidth = 3.5
+                ctx.strokeText(label, screenX, screenY)
+                ctx.fillStyle = 'rgba(10, 10, 10, 0.9)'
+                ctx.fillText(label, screenX, screenY)
+            }
+            ctx.textAlign = 'start'
+        }
 
-            for (let i = 0; i < graph.cellCount; i++) {
-                const poly = graph.polygons[i]
-                if (!poly || poly.length < 3) continue
+        if (renderOptions.showPois) {
+            ctx.textBaseline = 'middle'
+            for (const poi of pointsOfInterest) {
+                const screenX = poi.x * transform.scale + transform.x
+                const screenY = poi.y * transform.scale + transform.y
 
+                // A soft halo behind the glyph keeps it legible over any
+                // terrain color, without needing per-biome contrast logic.
                 ctx.beginPath()
-                ctx.moveTo(poly[0][0], poly[0][1])
-                for (let p = 1; p < poly.length; p++) ctx.lineTo(poly[p][0], poly[p][1])
-                ctx.closePath()
-
-                ctx.fillStyle =
-                    renderOptions.showLakes && lakeCells.has(i)
-                        ? LAKE_COLOR
-                        : renderOptions.showBiomes
-                        ? colorForBiomeCell(heights[i], config.seaLevel, climate.biome[i])
-                        : colorForCell(heights[i], config.seaLevel)
+                ctx.arc(screenX, screenY, POI_MARKER_RADIUS, 0, Math.PI * 2)
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.55)'
                 ctx.fill()
 
-                // Translucent color wash for whichever political/cultural
-                // layers are on, reusing this cell's path rather than
-                // rebuilding it — the crisp black cell border below still
-                // draws on top so cell edges stay legible under the wash.
-                if (renderOptions.showRegions && regions.owner[i] !== -1) {
-                    const [x, y] = graph.points[i]
-                    accumulateCentroid(regionCentroids, regions.owner[i], x, y)
-                    ctx.globalAlpha = 0.22
-                    ctx.fillStyle = regions.regions[regions.owner[i]].color
-                    ctx.fill()
-                    ctx.globalAlpha = 1
-                }
-                if (renderOptions.showStates && politics.owner[i] !== -1) {
-                    const [x, y] = graph.points[i]
-                    accumulateCentroid(stateCentroids, politics.owner[i], x, y)
-                    ctx.globalAlpha = 0.2
-                    ctx.fillStyle = politics.byId.get(politics.owner[i])?.color ?? '#888'
-                    ctx.fill()
-                    ctx.globalAlpha = 1
-                }
-                if (renderOptions.showProvinces && provinces.owner[i] !== -1) {
-                    const [x, y] = graph.points[i]
-                    accumulateCentroid(provinceCentroids, provinces.owner[i], x, y)
-                }
-
-                if (renderOptions.showCellBorders) {
-                    ctx.strokeStyle = 'rgba(0, 0, 0, 0.15)'
-                    ctx.lineWidth = 0.5 / transform.scale
-                    ctx.stroke()
-                }
-            }
-
-            if (renderOptions.showCoastline) {
-                ctx.strokeStyle = '#12324a'
-                ctx.lineWidth = 2 / transform.scale
-                ctx.lineJoin = 'round'
-                ctx.lineCap = 'round'
-                for (const path of coastline) {
-                    if (path.length < 2) continue
-                    ctx.beginPath()
-                    ctx.moveTo(path[0][0], path[0][1])
-                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
-                    ctx.stroke()
-                }
-            }
-
-            if (renderOptions.showRivers) {
-                // Same color as shallow water, so a river blends into the
-                // coast instead of visibly changing color right at the mouth.
-                ctx.strokeStyle = SHALLOW_WATER_COLOR
-                ctx.lineCap = 'round'
-                for (const river of rivers) {
-                    for (let p = 0; p < river.points.length - 1; p++) {
-                        const avgFlux = (river.widths[p] + river.widths[p + 1]) / 2
-                        ctx.lineWidth = riverWidth(avgFlux) / transform.scale
-                        ctx.beginPath()
-                        ctx.moveTo(river.points[p][0], river.points[p][1])
-                        ctx.lineTo(river.points[p + 1][0], river.points[p + 1][1])
-                        ctx.stroke()
-                    }
-                }
-            }
-
-            if (renderOptions.showRoads) {
-                ctx.setLineDash([5 / transform.scale, 3 / transform.scale])
-                ctx.strokeStyle = 'rgba(20, 16, 14, 0.9)'
-                ctx.lineWidth = 1.8 / transform.scale
-                ctx.lineCap = 'round'
-                ctx.lineJoin = 'round'
-                for (const road of roads) {
-                    if (road.points.length < 2) continue
-                    ctx.beginPath()
-                    ctx.moveTo(road.points[0][0], road.points[0][1])
-                    for (let p = 1; p < road.points.length; p++) ctx.lineTo(road.points[p][0], road.points[p][1])
-                    ctx.stroke()
-                }
-                ctx.setLineDash([])
-            }
-
-            if (renderOptions.showRegions) {
-                ctx.setLineDash([6 / transform.scale, 4 / transform.scale])
-                ctx.strokeStyle = 'rgba(40, 40, 40, 0.55)'
-                ctx.lineWidth = 1.5 / transform.scale
-                ctx.lineJoin = 'round'
-                for (const path of regions.borders) {
-                    if (path.length < 2) continue
-                    ctx.beginPath()
-                    ctx.moveTo(path[0][0], path[0][1])
-                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
-                    ctx.stroke()
-                }
-                ctx.setLineDash([])
-            }
-
-            if (renderOptions.showProvinces) {
-                ctx.setLineDash([5 / transform.scale, 3 / transform.scale])
-                ctx.strokeStyle = 'rgba(25, 20, 15, 0.8)'
-                ctx.lineWidth = 1.6 / transform.scale
-                ctx.lineJoin = 'round'
-                for (const path of provinces.borders) {
-                    if (path.length < 2) continue
-                    ctx.beginPath()
-                    ctx.moveTo(path[0][0], path[0][1])
-                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
-                    ctx.stroke()
-                }
-                ctx.setLineDash([])
-            }
-
-            if (renderOptions.showStates) {
-                ctx.strokeStyle = 'rgba(20, 20, 20, 0.75)'
-                ctx.lineWidth = 2.5 / transform.scale
-                ctx.lineJoin = 'round'
-                for (const path of politics.borders) {
-                    if (path.length < 2) continue
-                    ctx.beginPath()
-                    ctx.moveTo(path[0][0], path[0][1])
-                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
-                    ctx.stroke()
-                }
-            }
-
-            // The picked kingdom or region: ember, over everything else.
-            if (highlightPaths.length > 0) {
-                ctx.strokeStyle = '#ffc35c'
-                ctx.lineWidth = 3.5 / transform.scale
-                ctx.lineJoin = 'round'
-                for (const path of highlightPaths) {
-                    if (path.length < 2) continue
-                    ctx.beginPath()
-                    ctx.moveTo(path[0][0], path[0][1])
-                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
-                    ctx.stroke()
-                }
-            }
-
-            ctx.restore()
-
-            // Drawn in screen space, not the scaled/translated map space above —
-            // markers stay a fixed size and labels stay legible at any zoom
-            // level instead of shrinking to nothing or ballooning with it.
-            if (renderOptions.showRegions) {
-                ctx.font = 'italic 15px serif'
+                ctx.font = '15px sans-serif'
                 ctx.textAlign = 'center'
-                ctx.textBaseline = 'middle'
-                for (const region of regions.regions) {
-                    const c = regionCentroids.get(region.id)
-                    if (!c) continue
-                    const screenX = (c.x / c.count) * transform.scale + transform.x
-                    const screenY = (c.y / c.count) * transform.scale + transform.y
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
-                    ctx.lineWidth = 3
-                    const label = politics.cultures[region.id]?.name ?? region.name
-                    ctx.strokeText(label, screenX, screenY)
-                    ctx.fillStyle = 'rgba(35, 30, 20, 0.85)'
-                    ctx.fillText(label, screenX, screenY)
-                }
+                ctx.fillText(POI_GLYPHS[poi.type], screenX, screenY)
                 ctx.textAlign = 'start'
-            }
 
-            if (renderOptions.showProvinces) {
-                ctx.font = '600 11px sans-serif'
-                ctx.textAlign = 'center'
-                ctx.textBaseline = 'middle'
-                for (const province of provinces.provinces) {
-                    const c = provinceCentroids.get(province.id)
-                    if (!c) continue
-                    const screenX = (c.x / c.count) * transform.scale + transform.x
-                    const screenY =
-                        (c.y / c.count) * transform.scale + transform.y + (renderOptions.showStates ? 16 : 0)
-                    const label = province.name.toUpperCase()
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
-                    ctx.lineWidth = 3
-                    ctx.strokeText(label, screenX, screenY)
-                    ctx.fillStyle = 'rgba(30, 25, 20, 0.85)'
-                    ctx.fillText(label, screenX, screenY)
-                }
-                ctx.textAlign = 'start'
-            }
-
-            if (renderOptions.showStates) {
-                ctx.font = 'bold 16px serif'
-                ctx.textAlign = 'center'
-                ctx.textBaseline = 'middle'
-                for (const kingdom of politics.kingdoms) {
-                    const c = stateCentroids.get(kingdom.id)
-                    if (!c) continue
-                    const screenX = (c.x / c.count) * transform.scale + transform.x
-                    const screenY = (c.y / c.count) * transform.scale + transform.y
-                    const label = kingdomName(kingdom.id).toUpperCase()
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-                    ctx.lineWidth = 3.5
-                    ctx.strokeText(label, screenX, screenY)
-                    ctx.fillStyle = 'rgba(10, 10, 10, 0.9)'
-                    ctx.fillText(label, screenX, screenY)
-                }
-                ctx.textAlign = 'start'
-            }
-
-            if (renderOptions.showPois) {
-                ctx.textBaseline = 'middle'
-                for (const poi of pointsOfInterest) {
-                    const screenX = poi.x * transform.scale + transform.x
-                    const screenY = poi.y * transform.scale + transform.y
-
-                    // A soft halo behind the glyph keeps it legible over any
-                    // terrain color, without needing per-biome contrast logic.
-                    ctx.beginPath()
-                    ctx.arc(screenX, screenY, POI_MARKER_RADIUS, 0, Math.PI * 2)
-                    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)'
-                    ctx.fill()
-
-                    ctx.font = '15px sans-serif'
-                    ctx.textAlign = 'center'
-                    ctx.fillText(POI_GLYPHS[poi.type], screenX, screenY)
-                    ctx.textAlign = 'start'
-
-                    ctx.font = 'italic 10px sans-serif'
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
-                    ctx.lineWidth = 3
-                    ctx.strokeText(poi.name, screenX + 10, screenY)
-                    ctx.fillStyle = '#2b2416'
-                    ctx.fillText(poi.name, screenX + 10, screenY)
-                }
-            }
-
-            if (renderOptions.showSettlements) {
-                for (const settlement of settlements) {
-                    const screenX = settlement.x * transform.scale + transform.x
-                    const screenY = settlement.y * transform.scale + transform.y
-                    const style = SETTLEMENT_MARKER_STYLE[settlement.tier]
-
-                    ctx.beginPath()
-                    ctx.arc(screenX, screenY, style.radius, 0, Math.PI * 2)
-                    ctx.fillStyle = '#2b2b2b'
-                    ctx.fill()
-                    ctx.strokeStyle = '#f5f0e0'
-                    ctx.lineWidth = style.markerLineWidth
-                    ctx.stroke()
-
-                    ctx.font = style.font
-                    ctx.textBaseline = 'middle'
-                    ctx.lineJoin = 'round'
-                    ctx.globalAlpha = style.labelOpacity
-                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
-                    ctx.lineWidth = 3
-                    const label = shownName(settlement)
-                    ctx.strokeText(label, screenX + style.radius + 4, screenY)
-                    ctx.fillStyle = '#1b1b1b'
-                    ctx.fillText(label, screenX + style.radius + 4, screenY)
-                    ctx.globalAlpha = 1
-                }
+                ctx.font = 'italic 10px sans-serif'
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
+                ctx.lineWidth = 3
+                ctx.strokeText(poi.name, screenX + 10, screenY)
+                ctx.fillStyle = '#2b2416'
+                ctx.fillText(poi.name, screenX + 10, screenY)
             }
         }
 
-        draw()
-        const observer = new ResizeObserver(() => {
-            draw()
-            // A container resize (e.g. the window shrinking) can leave a pan
-            // that was valid before now showing blank space past the map's
-            // edge — snap it back in bounds. Bails out to the same object
-            // when nothing needs correcting, so this doesn't cause an
-            // unnecessary re-render on every resize tick.
-            if (fitted.current) {
-                const fit = fitTransform(container)
-                setTransform((t) => (t.x === fit.x && t.y === fit.y && t.scale === fit.scale ? t : fit))
-                return
+        if (renderOptions.showSettlements) {
+            for (const settlement of settlements) {
+                const screenX = settlement.x * transform.scale + transform.x
+                const screenY = settlement.y * transform.scale + transform.y
+                const style = SETTLEMENT_MARKER_STYLE[settlement.tier]
+
+                ctx.beginPath()
+                ctx.arc(screenX, screenY, style.radius, 0, Math.PI * 2)
+                ctx.fillStyle = '#2b2b2b'
+                ctx.fill()
+                ctx.strokeStyle = '#f5f0e0'
+                ctx.lineWidth = style.markerLineWidth
+                ctx.stroke()
+
+                ctx.font = style.font
+                ctx.textBaseline = 'middle'
+                ctx.lineJoin = 'round'
+                ctx.globalAlpha = style.labelOpacity
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)'
+                ctx.lineWidth = 3
+                const label = shownName(settlement)
+                ctx.strokeText(label, screenX + style.radius + 4, screenY)
+                ctx.fillStyle = '#1b1b1b'
+                ctx.fillText(label, screenX + style.radius + 4, screenY)
+                ctx.globalAlpha = 1
             }
-            setTransform((t) => {
-                const clamped = clampTransform(
-                    t,
-                    container.clientWidth,
-                    container.clientHeight,
-                    model.graph.width,
-                    model.graph.height
-                )
-                return clamped.x === t.x && clamped.y === t.y ? t : clamped
-            })
-        })
-        observer.observe(container)
-        return () => observer.disconnect()
-    }, [
-        model,
-        transform,
-        coastline,
-        rivers,
-        lakes,
-        lakeCells,
-        roads,
-        climate,
-        settlements,
-        regions,
-        politics,
-        provinces,
-        highlightPaths,
-        kingdomNames,
-        pointsOfInterest,
-        places,
-        renderOptions.showProvinces,
-        renderOptions.showCellBorders,
-        renderOptions.showCoastline,
-        renderOptions.showRivers,
-        renderOptions.showLakes,
-        renderOptions.showRoads,
-        renderOptions.showBiomes,
-        renderOptions.showSettlements,
-        renderOptions.showRegions,
-        renderOptions.showStates,
-        renderOptions.showPois,
-    ])
+        }
+    }
 
     // The + and − buttons zoom around the middle of the view.
-    const zoomBy = (factor: number) => {
-        const rect = canvasRef.current?.getBoundingClientRect()
-        if (!rect) return
-        fitted.current = false
-        const cx = rect.width / 2
-        const cy = rect.height / 2
-        setTransform((t) => {
-            const newScale = Math.min(8, Math.max(0.2, t.scale * factor))
-            const mapX = (cx - t.x) / t.scale
-            const mapY = (cy - t.y) / t.scale
-            const next = { scale: newScale, x: cx - mapX * newScale, y: cy - mapY * newScale }
-            return clampTransform(next, rect.width, rect.height, model.graph.width, model.graph.height)
-        })
+    const zoomAround = (cx: number, cy: number, factor: number) => {
+        const t = transformRef.current
+        const newScale = Math.min(8, Math.max(0.2, t.scale * factor))
+        // Keep whatever map point is under the cursor fixed on screen as the
+        // scale changes, so the view zooms toward where you're pointing.
+        const mapX = (cx - t.x) / t.scale
+        const mapY = (cy - t.y) / t.scale
+        setView({ scale: newScale, x: cx - mapX * newScale, y: cy - mapY * newScale })
     }
+    const zoomBy = (factor: number) => zoomAround(viewSize.current.width / 2, viewSize.current.height / 2, factor)
 
-    const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-        e.preventDefault()
-        fitted.current = false
-        const rect = e.currentTarget.getBoundingClientRect()
-        const factor = e.deltaY < 0 ? 1.1 : 0.9
-        const cx = e.clientX - rect.left
-        const cy = e.clientY - rect.top
-
-        setTransform((t) => {
-            const newScale = Math.min(8, Math.max(0.2, t.scale * factor))
-            // Keep whatever map point is currently under the cursor fixed on
-            // screen as scale changes — otherwise only `scale` moves and the
-            // view drifts away from wherever you're pointing instead of
-            // zooming in toward it.
-            const mapX = (cx - t.x) / t.scale
-            const mapY = (cy - t.y) / t.scale
-            const next = { scale: newScale, x: cx - mapX * newScale, y: cy - mapY * newScale }
-            return clampTransform(next, rect.width, rect.height, model.graph.width, model.graph.height)
-        })
-    }
+    // Listened to directly rather than through React, whose wheel listener
+    // is passive: the map's wheel and pinch must not scroll or zoom the page.
+    const zoomAroundRef = useRef(zoomAround)
+    zoomAroundRef.current = zoomAround
+    useEffect(() => {
+        const canvas = canvasRef.current
+        if (!canvas) return
+        const onWheel = (e: WheelEvent) => {
+            e.preventDefault()
+            const rect = canvas.getBoundingClientRect()
+            zoomAroundRef.current(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.1 : 0.9)
+        }
+        canvas.addEventListener('wheel', onWheel, { passive: false })
+        return () => canvas.removeEventListener('wheel', onWheel)
+    }, [])
 
     // Shared by both marker types' info cards: what the clicked cell itself
     // says regardless of what's standing on it — biome, which state/region
@@ -826,6 +739,7 @@ export const MapCanvas = ({
     })
 
     const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const transform = transformRef.current
         dragOrigin.current = { x: e.clientX - transform.x, y: e.clientY - transform.y }
         pointerDownScreen.current = { x: e.clientX, y: e.clientY }
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -834,12 +748,7 @@ export const MapCanvas = ({
     const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
         const origin = dragOrigin.current
         if (!origin) return
-        fitted.current = false
-        const rect = e.currentTarget.getBoundingClientRect()
-        setTransform((t) => {
-            const next = { ...t, x: e.clientX - origin.x, y: e.clientY - origin.y }
-            return clampTransform(next, rect.width, rect.height, model.graph.width, model.graph.height)
-        })
+        setView({ ...transformRef.current, x: e.clientX - origin.x, y: e.clientY - origin.y })
     }
 
     const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -853,6 +762,7 @@ export const MapCanvas = ({
         const rect = e.currentTarget.getBoundingClientRect()
         const clickX = e.clientX - rect.left
         const clickY = e.clientY - rect.top
+        const transform = transformRef.current
 
         // Settlements take priority over POIs when markers overlap — they're
         // the more prominent feature at a glance. Within one category, the
@@ -915,7 +825,6 @@ export const MapCanvas = ({
         <Container ref={containerRef}>
             <StyledCanvas
                 ref={canvasRef}
-                onWheel={onWheel}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
