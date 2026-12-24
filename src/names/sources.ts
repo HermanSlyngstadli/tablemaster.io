@@ -77,14 +77,15 @@ export const PEOPLE: Record<string, Source> = {
     american: { label: 'American', group: 'Real-world inspired', list: american },
 }
 
+// People, Places and Creatures list the same languages in the same order, so
+// a style keeps its number key (1 is Elven everywhere) when the kind changes.
+// Styles a kind has only for itself come after them.
 export const PLACES: Record<string, Source> = {
     elven: { label: 'Elven', group: 'Fantasy', list: elvenPlace },
     dwarven: { label: 'Dwarven', group: 'Fantasy', list: dwarvenPlace },
     orcish: { label: 'Orcish', group: 'Fantasy', list: orcishPlace },
     gnomish: { label: 'Gnomish', group: 'Fantasy', list: gnomishPlace },
-    monstrous: { label: 'Dark & monstrous', group: 'Fantasy', list: monsterPlace },
     nordic: { label: 'Nordic', group: 'Real-world inspired', list: nordicPlace },
-    norwegianNature: { label: 'Norwegian nature', group: 'Real-world inspired', list: dyrPlace },
     norse: { label: 'Norse', group: 'Real-world inspired', list: norsePlace },
     angloSaxon: { label: 'Anglo-Saxon', group: 'Real-world inspired', list: angloSaxonPlace },
     germanic: { label: 'Germanic', group: 'Real-world inspired', list: germanicPlace },
@@ -99,6 +100,9 @@ export const PLACES: Record<string, Source> = {
     japanese: { label: 'Japanese', group: 'Real-world inspired', list: japanesePlace },
     malay: { label: 'Malay', group: 'Real-world inspired', list: malayPlace },
     american: { label: 'American', group: 'Real-world inspired', list: americanPlace },
+    // Places only, after the shared languages
+    monstrous: { label: 'Dark & monstrous', group: 'Fantasy', list: monsterPlace },
+    norwegianNature: { label: 'Norwegian nature', group: 'Real-world inspired', list: dyrPlace },
 }
 
 /*
@@ -114,13 +118,14 @@ const creatureList = (style: string, people: string[]) => {
 }
 
 export const CREATURES: Record<string, Source> = {
-    monsters: { label: 'Monsters', group: 'Creatures', list: monster },
     ...Object.fromEntries(
         Object.entries(PEOPLE).map(([style, { label, group, list }]) => [
             style,
             { label, group, list: creatureList(style, list) },
         ])
     ),
+    // Creatures only, after the shared languages
+    monsters: { label: 'Monsters', group: 'Creatures', list: monster },
     animals: { label: 'Animals (Norwegian)', group: 'Creatures', list: dyr },
 }
 

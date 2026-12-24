@@ -922,7 +922,8 @@ export const NameGeneratorPage = () => {
     const changeCategory = (next: CategoryKey) => {
         if (next === category) return
         setCategory(next)
-        setSource(CATEGORIES[next].defaultSource)
+        // Same language in the new kind (Elven people → Elven places), when it has it.
+        setSource((current) => (current in CATEGORIES[next].sources ? current : CATEGORIES[next].defaultSource))
         setBlendSource(NO_BLEND)
         setAllStyles(false)
     }
