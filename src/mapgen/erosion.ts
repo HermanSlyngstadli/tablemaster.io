@@ -75,11 +75,21 @@ export function gridIndexAt(grid: Pick<TerrainGrid, 'cols' | 'rows' | 'step'>, x
     return gy * grid.cols + gx
 }
 
+/** For a map drawn by hand: where it lies on the globe, and how its drawing shapes the land. */
+export interface TerrainGuide {
+    latitudes?: [number, number]
+    /** Reshapes the fine grid once it has its ridges, before the water carves it. */
+    shape?: (grid: GridLand, floor: number) => void
+    /** Decides where the lakes are, given how deep each point sat in a basin before erosion. */
+    lakes?: (lakeDepth: Float32Array) => void
+}
+
 export function buildTerrain(
     graph: CellGraph,
     heights: Heights,
     seaLevel: number,
-    seed: number
+    seed: number,
+    guide: TerrainGuide = {}
 ): { terrain: TerrainGrid; heights: Heights } {
     const step = Math.sqrt((graph.width * graph.height) / graph.cellCount / POINTS_PER_CELL)
     const cols = Math.ceil(graph.width / step)
@@ -100,6 +110,7 @@ export function buildTerrain(
     addRidges(elevation, land, cols, rows, step, seaLevel, seed)
 
     const grid = { cols, rows, step, elevation, land }
+    guide.shape?.(grid, floor)
     const receiver = new Int32Array(n)
     const filled = new Float32Array(n)
     let landCount = 0
@@ -113,7 +124,10 @@ export function buildTerrain(
     const lakeDepth = new Float32Array(n)
     for (let pass = 0; pass < EROSION_PASSES; pass++) {
         flood(grid, receiver, order, filled)
-        if (pass === 0) for (let i = 0; i < n; i++) if (land[i]) lakeDepth[i] = filled[i] - elevation[i]
+        if (pass === 0) {
+            for (let i = 0; i < n; i++) if (land[i]) lakeDepth[i] = filled[i] - elevation[i]
+            guide.lakes?.(lakeDepth)
+        }
         accumulate(order, receiver, land, flow, null)
         erode(grid, receiver, order, flow, seaLevel)
         diffuse(grid, scratch, floor)
@@ -122,7 +136,7 @@ export function buildTerrain(
     flood(grid, receiver, order, filled)
 
     // Rivers gather rain, plus a little everywhere so a river can still cross dry land.
-    const precipitation = computePrecipitation({ cols, rows, elevation, land }, seaLevel)
+    const precipitation = computePrecipitation({ cols, rows, elevation, land }, seaLevel, guide.latitudes)
     const runoff = new Float32Array(n)
     for (let i = 0; i < n; i++) runoff[i] = BASE_RUNOFF + precipitation[i]
     accumulate(order, receiver, land, flow, runoff)
@@ -282,7 +296,7 @@ function riseFromShore(elevation: Float32Array, land: Uint8Array, cols: number, 
 const DX = [1, -1, 0, 0, 1, 1, -1, -1]
 const DY = [0, 0, 1, -1, 1, -1, 1, -1]
 
-type GridLand = { cols: number; rows: number; step: number; elevation: Float32Array; land: Uint8Array }
+export type GridLand = { cols: number; rows: number; step: number; elevation: Float32Array; land: Uint8Array }
 
 /**
  * Priority-flood (Barnes et al. 2014): grows inward from the coast and the

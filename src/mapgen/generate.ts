@@ -3,6 +3,7 @@ import { generateJitteredPoints, relaxPoints, Point } from './points'
 import { buildGraph, CellGraph } from './graph'
 import { applyTemplate, Heights, TemplateName } from './heightmap'
 import { buildTerrain, TerrainGrid } from './erosion'
+import { heightsFromStandard, standardTerrainGuide, STANDARD_MAPS, StandardMapName } from './standardMaps'
 
 /*
  * Which way the land is made. A map is rebuilt from its seed every time it
@@ -33,6 +34,28 @@ export interface MapConfig {
     template: TemplateName
     /** Left out on maps saved before there were versions, which are version 1. */
     generatorVersion?: GeneratorVersion
+    /** A hand-drawn map remade: its land comes from the drawing, not the template. Version 2 only. */
+    standard?: StandardMapName
+}
+
+/** How far from the equator the map's top and bottom lie (0 equator, 1 pole); a whole world unless it's a region. */
+export const latitudesOf = (config: Pick<MapConfig, 'standard'>): [number, number] | undefined =>
+    config.standard ? STANDARD_MAPS[config.standard].latitudes : undefined
+
+/** A standard map's config: always the same map. */
+export function standardMapConfig(name: StandardMapName): MapConfig {
+    const map = STANDARD_MAPS[name]
+    return {
+        seed: map.seed,
+        width: map.width,
+        height: map.height,
+        cellCount: map.cellCount,
+        relaxIterations: 2,
+        seaLevel: 20,
+        template: 'continents',
+        generatorVersion: 2,
+        standard: name,
+    }
 }
 
 // 2:1 width:height — the map is meant to read as a whole planet, and an
@@ -67,6 +90,12 @@ export function generateMap(config: MapConfig): MapModel {
     }
 
     const graph = buildGraph(points, config.width, config.height)
+    if (config.standard) {
+        const heights = heightsFromStandard(config.standard, graph, config.seaLevel, rng)
+        const carved = buildTerrain(graph, heights, config.seaLevel, config.seed, standardTerrainGuide(config.standard))
+        return { graph, heights: carved.heights, config, terrain: carved.terrain }
+    }
+
     const heights = applyTemplate(config.template, graph, rng)
     if (generatorVersionOf(config) === 1) return { graph, heights, config }
 

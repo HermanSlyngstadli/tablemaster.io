@@ -1,4 +1,5 @@
-import { MapModel } from './generate'
+import { latitudesOf, MapModel } from './generate'
+import { standardSettlements, standardSites } from './standardMaps'
 import { computeWaterFlow, extractRiverNetwork, extractRivers, identifyGridLakes, identifyLakes } from './hydrology'
 import { ClimateModel, ClimateModelV2, computeClimate, computeClimateV2, defaultClimateOptions } from './climate'
 import { pickSettlementSites, nameSettlements } from './settlements'
@@ -147,6 +148,7 @@ function layersFor(
                 ...defaultClimateOptions,
                 temperatureBias: renderOptions.temperatureBias,
                 moistureBias: renderOptions.moistureBias,
+                latitudes: latitudesOf(config),
             }
             if (terrain) return computeClimateV2(graph, heights, config.seaLevel, terrain, rivers, options)
             return computeClimate(graph, heights, config.seaLevel, rivers, options)
@@ -162,6 +164,7 @@ function layersFor(
         'settlementSites',
         () => {
             const { graph, heights, config } = model
+            if (config.standard) return standardSites(config.standard, graph, heights, config.seaLevel)
             const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 104729)
             return pickSettlementSites(graph, heights, config.seaLevel, rivers, rng, {
                 count: renderOptions.settlementCount,
@@ -222,6 +225,7 @@ function layersFor(
         'baseSettlements',
         () => {
             const { config } = model
+            if (config.standard) return standardSettlements(settlementSites)
             const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 32452867)
             const stateStyles = states.states.map((s) => s.namingStyle)
             const regionStyles = regions.regions.map((r) => r.namingStyle)

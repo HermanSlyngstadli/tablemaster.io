@@ -41,6 +41,8 @@ export interface ClimateOptions {
     lapseRate: number // temperature lost per elevation unit above sea level
     temperatureBias: number
     moistureBias: number
+    /** A region's top and bottom latitudes (see regionLatitude); left out, the map spans pole to pole. */
+    latitudes?: [number, number]
 }
 
 export const defaultClimateOptions: ClimateOptions = {
@@ -68,6 +70,15 @@ function smoothField(field: Float32Array, graph: CellGraph, passes: number, stre
     }
 }
 
+/**
+ * The latitude (0 equator, 1 pole) at a share of the way down a map that
+ * covers only a region: its top edge lies `north` from the equator, its
+ * bottom `south`, both on the same side unless they straddle it.
+ */
+export function regionLatitude(down: number, [north, south]: [number, number]) {
+    return Math.min(1, Math.abs(north + (south - north) * down))
+}
+
 // Warmest at the map's vertical center ("equator"), coldest at the top/bottom
 // edges, reduced further by elevation — the same reason real mountains carry
 // snow regardless of latitude. Because this already accounts for elevation,
@@ -78,9 +89,13 @@ function computeTemperature(graph: CellGraph, heights: Heights, seaLevel: number
     const equatorY = graph.height / 2
     const maxDistFromEquator = graph.height / 2
 
+    const range = options.latitudes
+
     for (let i = 0; i < graph.cellCount; i++) {
         const [, y] = graph.points[i]
-        const latitude = Math.min(1, Math.abs(y - equatorY) / maxDistFromEquator)
+        const latitude = range
+            ? regionLatitude(y / graph.height, range)
+            : Math.min(1, Math.abs(y - equatorY) / maxDistFromEquator)
         const base = options.equatorTemp + (options.poleTemp - options.equatorTemp) * latitude
         const elevationAboveSea = Math.max(0, heights[i] - seaLevel)
         temperature[i] = base - elevationAboveSea * options.lapseRate + options.temperatureBias
@@ -247,12 +262,18 @@ const RAIN_LEE = 0.45 // descending air rains this much of the usual
 const RAIN_RECYCLE = 0.3 // share of the rain that evaporates back into the air
 const SEA_RECHARGE = 0.14 // how fast air over the sea takes moisture back up
 
-export function computePrecipitation(grid: PrecipitationGrid, seaLevel: number): Float32Array {
+export function computePrecipitation(
+    grid: PrecipitationGrid,
+    seaLevel: number,
+    latitudes?: [number, number]
+): Float32Array {
     const { cols, rows, elevation, land } = grid
     const rain = new Float32Array(cols * rows)
 
     for (let y = 0; y < rows; y++) {
-        const latitude = Math.min(1, Math.abs(((y + 0.5) / rows) * 2 - 1))
+        const latitude = latitudes
+            ? regionLatitude((y + 0.5) / rows, latitudes)
+            : Math.min(1, Math.abs(((y + 0.5) / rows) * 2 - 1))
         const wind = latitude < 1 / 3 || latitude >= 2 / 3 ? -1 : 1
         const belt = 0.62 + 0.38 * Math.cos(latitude * 3 * Math.PI)
         const row = y * cols

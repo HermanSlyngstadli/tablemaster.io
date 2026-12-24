@@ -1,4 +1,4 @@
-import { defaultMapConfig, generateMap, MapConfig, MapModel } from '../../src/mapgen/generate'
+import { defaultMapConfig, generateMap, MapConfig, MapModel, standardMapConfig } from '../../src/mapgen/generate'
 import { defaultRenderOptions, RenderOptions } from '../../src/mapgen/renderOptions'
 import { MapEdits } from '../../src/mapgen/politics'
 
@@ -88,6 +88,9 @@ export const CASES: Case[] = [
     { name: 'v2 seed 900001, archipelago', config: v2(900001, { template: 'archipelago', seaLevel: 24 }), options: everything },
     { name: 'v2 seed 4242, busy people, edited', config: v2(4242), options: busy, edits, kept: [0, 3, 5] },
     { name: 'v2 seed 77, pangea', config: v2(77, { template: 'pangea', seaLevel: 12 }), options: everything },
+    // The hand-drawn maps, remade.
+    { name: 'standard makonos', config: standardMapConfig('makonos'), options: { ...everything, riverDensity: 3 } },
+    { name: 'standard pirat', config: standardMapConfig('pirat'), options: { ...everything, riverDensity: 3 } },
 ]
 
 export const modelFor = (c: Case): MapModel => generateMap(c.config)
