@@ -22,17 +22,22 @@ layers and drop the files in `public/sounds/`. Things worth knowing:
 - **`rate`:** the same recording at another speed can be its own layer
   (a slowed campfire is the bonfire roar; a sped-up river is the trickle).
 - **`local`:** sounds where you are (fire, crowd) aren't muffled by walls.
+- **`span`:** loop only part of a recording, for one that changes partway
+  (rain easing off near the end).
 - **Lazy loading:** an element's files load the first time its slider goes
   above zero, and effects load on first use. Decoded audio is about 1 MB per
   second, so loading everything up front would take ~600 MB.
 
 User-saved scenes live in `localStorage` (`soundscape-scenes`).
 
-## Sounds: POC only
+## Sounds: all CC0
 
-`public/sounds/` is git-ignored. Run `scripts/fetch-poc-sounds.sh` to download
-the files from [Moodist](https://github.com/remvze/moodist). Its sounds are a
-mix of the Pixabay Content License and CC0, with no record of which file is
-which. That's fine for trying the concept locally, but **not** for publishing or
-a commercial product. Before shipping, replace each file with one whose source
-and licence are known (e.g. Freesound filtered to CC0) and keep a credits list.
+Every sound comes from Freesound under CC0 1.0 (public domain), so the set can
+be shared and shipped freely. `CREDITS.md` lists the source and recordist of
+each file. `public/sounds/` is still git-ignored: run
+`scripts/fetch-poc-sounds.sh` to download the files (add `--force` to replace
+ones already there). When adding a sound, pick a CC0 recording, add it to the
+script and to `CREDITS.md`.
+
+Most recordings aren't cut as seamless loops, so a faint seam can be heard
+where a loop wraps around.
