@@ -1,6 +1,6 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import styled from 'styled-components'
-import { RefreshCw, Star, X } from 'lucide-react'
+import { Pencil, RefreshCw, Star, X } from 'lucide-react'
 import { Button } from '../Button'
 import { KeyedLink } from '../keys/KeyedLink'
 import { KeyedEntry } from '../keys/keys'
@@ -149,6 +149,9 @@ const Choices = styled.div`
 `
 
 const Choice = styled.button<{ $on: boolean }>`
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     min-height: 44px;
     padding: 0 14px;
     border-radius: 8px;
@@ -194,28 +197,96 @@ const NameChoices = ({
     useEffect(() => more(), [style])
     const shown = options.includes(value) ? options : [value, ...options.slice(1)]
     const id = useId()
+
+    // Or write one: the field replaces the choices until it's used or cancelled.
+    const [writing, setWriting] = useState<string | null>(null)
+    const field = useRef<HTMLInputElement>(null)
+    const pencil = useRef<HTMLButtonElement>(null)
+    const isWriting = writing !== null
+    useEffect(() => {
+        if (isWriting) field.current?.select()
+    }, [isWriting])
+    const stopWriting = () => {
+        setWriting(null)
+        requestAnimationFrame(() => pencil.current?.focus())
+    }
+    const useWritten = (e: React.FormEvent) => {
+        e.preventDefault()
+        const name = (writing ?? '').trim().slice(0, 60)
+        if (!name) return
+        onPick(name)
+        stopWriting()
+    }
+
     return (
         <div role="group" aria-labelledby={id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Label id={id}>{label}</Label>
-            <Choices>
-                {shown.map((name) => (
-                    <Choice
-                        key={name}
-                        type="button"
-                        $on={name === value}
-                        aria-pressed={name === value}
-                        onClick={() => onPick(name)}
-                    >
-                        {name}
+            {isWriting ? (
+                <WriteForm onSubmit={useWritten}>
+                    <input
+                        ref={field}
+                        aria-label="Your own name"
+                        value={writing}
+                        maxLength={60}
+                        onChange={(e) => setWriting(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key !== 'Escape') return
+                            e.stopPropagation()
+                            stopWriting()
+                        }}
+                    />
+                    <Button type="submit" disabled={!writing.trim()}>
+                        Use it
+                    </Button>
+                    <Button variant="ghost" onClick={stopWriting}>
+                        Cancel
+                    </Button>
+                </WriteForm>
+            ) : (
+                <Choices>
+                    {shown.map((name) => (
+                        <Choice
+                            key={name}
+                            type="button"
+                            $on={name === value}
+                            aria-pressed={name === value}
+                            onClick={() => onPick(name)}
+                        >
+                            {name}
+                        </Choice>
+                    ))}
+                    <Choice type="button" $on={false} aria-label="More names" onClick={more}>
+                        <RefreshCw size={15} aria-hidden />
                     </Choice>
-                ))}
-                <Choice type="button" $on={false} aria-label="More names" onClick={more}>
-                    <RefreshCw size={15} aria-hidden />
-                </Choice>
-            </Choices>
+                    <Choice ref={pencil} type="button" $on={false} onClick={() => setWriting(value)}>
+                        <Pencil size={15} aria-hidden /> Write your own
+                    </Choice>
+                </Choices>
+            )}
         </div>
     )
 }
+
+const WriteForm = styled.form`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+
+    input {
+        flex: 1 1 100%;
+        min-width: 0;
+        min-height: 44px;
+        padding: 0 10px;
+        border: 1px solid var(--tm-hairline-strong);
+        border-radius: var(--tm-radius-control);
+        background: var(--tm-surface);
+        color: var(--tm-ink);
+        font: 600 15px / 1 var(--tm-font);
+    }
+    input:focus-visible {
+        outline: 2px solid var(--tm-ink);
+    }
+`
 
 // --- Kingdom (board 24) ------------------------------------------------------------
 
