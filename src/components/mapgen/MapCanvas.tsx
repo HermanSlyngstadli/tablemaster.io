@@ -5,22 +5,13 @@ import { Pad } from '../deck/Deck'
 import { MapModel } from '../../mapgen/generate'
 import { colorForBiomeCell, colorForCell, SHALLOW_WATER_COLOR } from '../../mapgen/colors'
 import { smoothPath, traceCoastline } from '../../mapgen/coastline'
-import { computeWaterFlow, extractRivers, identifyLakes } from '../../mapgen/hydrology'
-import { computeClimate, defaultClimateOptions, BIOME_LABELS } from '../../mapgen/climate'
-import { pickSettlementSites, nameSettlements, Settlement, SettlementTier } from '../../mapgen/settlements'
-import { generateRegions } from '../../mapgen/regions'
-import { generateStates } from '../../mapgen/states'
-import {
-    placePointsOfInterest,
-    PointOfInterest,
-    POI_GLYPHS,
-    POI_LABELS,
-    POI_FLAVOR,
-} from '../../mapgen/pointsOfInterest'
-import { generateRoads } from '../../mapgen/roads'
+import { BIOME_LABELS } from '../../mapgen/climate'
+import { Settlement, SettlementTier } from '../../mapgen/settlements'
+import { PointOfInterest, POI_GLYPHS, POI_LABELS, POI_FLAVOR } from '../../mapgen/pointsOfInterest'
 import { resolveNamingStyle } from '../../mapgen/naming'
-import { createRng } from '../../mapgen/rng'
 import { RenderOptions } from '../../mapgen/renderOptions'
+import { MapLayers } from '../../mapgen/useMapLayers'
+import { outline } from '../../mapgen/politics'
 import type { NamingStyle } from '../../mapgen/naming'
 import { KeyedLink } from '../keys/KeyedLink'
 import { KeyedEntry } from '../keys/keys'
@@ -243,9 +234,21 @@ function clampTransform(
     }
 }
 
+/** A kingdom or region picked on the map, drawn with an outline. */
+export type MapHighlight = { kind: 'kingdom' | 'province'; id: number }
+
 type MapCanvasProps = {
     model: MapModel
     renderOptions: RenderOptions
+    /** From useMapLayers, so the page and the canvas share one set of kingdoms. */
+    layers: MapLayers
+    /** Kept kingdoms' names from the library, by kingdom id. */
+    kingdomNames?: Map<number, string>
+    highlight?: MapHighlight | null
+    /** A click on the map that hit no marker, with the cell under it. */
+    onPickArea?: (cell: number | null) => void
+    /** The page has a card of its own open, so the settlement card stays shut. */
+    suppressCard?: boolean
     places?: PlaceNames
     /** Opens the naming panel; left out when naming isn't possible (signed out). */
     onNamePlace?: (place: PlaceToName) => void
@@ -277,6 +280,11 @@ const ZoomButton = styled(Pad)`
 export const MapCanvas = ({
     model,
     renderOptions,
+    layers,
+    kingdomNames,
+    highlight,
+    onPickArea,
+    suppressCard = false,
     places,
     onNamePlace,
     namingHint,
@@ -298,126 +306,29 @@ export const MapCanvas = ({
         return paths.map((path) => smoothPath(path, renderOptions.coastlineSmoothing))
     }, [model, renderOptions.coastlineSmoothing])
 
-    // Shared by rivers and lakes below, so the flow (steepest-descent,
-    // accumulated flux) is computed once rather than twice.
-    const flow = useMemo(() => {
-        const { graph, heights, config } = model
-        return computeWaterFlow(graph, heights, (cell) => heights[cell] >= config.seaLevel)
-    }, [model])
+    const {
+        rivers,
+        lakes,
+        lakeCells,
+        riverCells,
+        climate,
+        roads,
+        regions,
+        states,
+        settlements,
+        pointsOfInterest,
+        provinces,
+        politics,
+    } = layers
 
-    // Same idea as coastline: derived from the model, cheap enough to redo
-    // whenever the density dial moves without touching the terrain itself.
-    const rivers = useMemo(() => {
-        const { graph, heights, config } = model
-        return extractRivers(
-            graph,
-            heights,
-            (cell) => heights[cell] >= config.seaLevel,
-            flow,
-            renderOptions.riverDensity
-        )
-    }, [model, flow, renderOptions.riverDensity])
+    const kingdomName = (id: number) => kingdomNames?.get(id) ?? politics.byId.get(id)?.name ?? 'Unclaimed'
 
-    // A lake is exactly the dead end a river's flow hits when it has nowhere
-    // lower left to drain — same flux-significance bar as rivers (the
-    // riverDensity dial), so one dial governs both instead of a separate
-    // lake-density control.
-    const lakes = useMemo(() => {
-        if (!renderOptions.showLakes) return []
-        const { graph, heights, config } = model
-        return identifyLakes(
-            graph,
-            heights,
-            (cell) => heights[cell] >= config.seaLevel,
-            flow,
-            renderOptions.riverDensity
-        )
-    }, [model, flow, renderOptions.riverDensity, renderOptions.showLakes])
-
-    // O(1) per-cell lookup for the main fill loop below, instead of
-    // scanning every lake's cell list once per cell.
-    const lakeCells = useMemo(() => {
-        const set = new Set<number>()
-        for (const lake of lakes) for (const cell of lake.cells) set.add(cell)
-        return set
-    }, [lakes])
-
-    // Reused by the click-to-inspect info card's "on a river" detail.
-    const riverCells = useMemo(() => {
-        const set = new Set<number>()
-        for (const river of rivers) for (const cell of river.cells) set.add(cell)
-        return set
-    }, [rivers])
-
-    // Depends on rivers (for the moisture bonus) as well as the model —
-    // still cheap (a BFS pass over land cells), so it's a redraw-time
-    // derivation rather than something that reruns the terrain pipeline.
-    const climate = useMemo(() => {
-        const { graph, heights, config } = model
-        return computeClimate(graph, heights, config.seaLevel, rivers, {
-            ...defaultClimateOptions,
-            temperatureBias: renderOptions.temperatureBias,
-            moistureBias: renderOptions.moistureBias,
-        })
-    }, [model, rivers, renderOptions.temperatureBias, renderOptions.moistureBias])
-
-    // Placement only — no names yet. Naming needs to know which state/region
-    // a site falls in, which isn't known until those layers exist below, so
-    // this deliberately stops at location + tier. A prime offset keeps this
-    // RNG stream decorrelated from the terrain pipeline's own.
-    const settlementSites = useMemo(() => {
-        const { graph, heights, config } = model
-        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 104729)
-        return pickSettlementSites(graph, heights, config.seaLevel, rivers, rng, {
-            count: renderOptions.settlementCount,
-        })
-    }, [model, rivers, renderOptions.settlementCount, renderOptions.peopleSeed])
-
-    // Connects cities/towns to their nearest few others by cost-weighted
-    // path over terrain. Only needs site locations/tiers, not names, so it
-    // doesn't have to wait on the naming stage below.
-    const roads = useMemo(() => {
-        if (!renderOptions.showRoads) return []
-        const { graph, heights, config } = model
-        return generateRoads(graph, heights, config.seaLevel, settlementSites, { neighborsPerSettlement: 2 })
-    }, [model, settlementSites, renderOptions.showRoads])
-
-    // Cultures — seeded independently of settlements, so a people's
-    // heartland isn't forced to be a city. Always computed (not just when
-    // shown): naming resolution below falls back to a region's style for
-    // any cell no state claims, so this needs to exist even while hidden.
-    const regions = useMemo(() => {
-        const { graph, heights, config } = model
-        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 224737)
-        return generateRegions(graph, heights, config.seaLevel, climate.biome, rng, renderOptions.regionCount)
-    }, [model, climate, renderOptions.regionCount, renderOptions.peopleSeed])
-
-    // Kingdoms — capitals are just the existing "city"-tier settlement
-    // sites, so political power lands wherever placement already decided
-    // the best sites are. Also always computed, for the same naming reason
-    // as regions above — a state's assigned style is what makes every
-    // settlement/POI inside its territory sound consistent.
-    const states = useMemo(() => {
-        const { graph, heights, config } = model
-        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 71317)
-        return generateStates(graph, heights, config.seaLevel, settlementSites, rng, renderOptions.stateCount)
-    }, [model, settlementSites, renderOptions.stateCount, renderOptions.peopleSeed])
-
-    // Now that states and regions exist, every site can resolve a style —
-    // state's wins, region's is the fallback — and settlements actually get
-    // named. A distinct offset again for a decorrelated, deterministic
-    // stream.
-    const settlements = useMemo(() => {
-        const { config } = model
-        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 32452867)
-        const stateStyles = states.states.map((s) => s.namingStyle)
-        const regionStyles = regions.regions.map((r) => r.namingStyle)
-        return nameSettlements(
-            settlementSites,
-            (cell) => resolveNamingStyle(cell, states.owner, stateStyles, regions.owner, regionStyles),
-            rng
-        )
-    }, [model, settlementSites, states, regions, renderOptions.peopleSeed])
+    // The picked kingdom's or region's outline.
+    const highlightPaths = useMemo(() => {
+        if (!highlight) return []
+        const owner = highlight.kind === 'kingdom' ? politics.owner : provinces.owner
+        return outline(model.graph, (cell) => owner[cell] === highlight.id)
+    }, [highlight, politics, provinces, model])
 
     // What a settlement is called on the map: its library name, if it has one.
     const placeEntry = (settlement: Settlement) => places?.get(placeKey(settlement.cell, settlement.name))
@@ -430,36 +341,11 @@ export const MapCanvas = ({
     }, [settlements, places, onSettlementCount])
     const shownName = (settlement: Settlement) => placeEntry(settlement)?.name ?? settlement.name
 
-    // Dungeons, ruins, shrines, camps, landmarks — scored per-type against
-    // terrain/biome and distance from settlements (computed once and shared
-    // across all five scorers), but named the same state/region-first way
-    // as settlements. Independent RNG offset again for determinism without
-    // correlating with the other derived layers. Skipped entirely while
-    // hidden — this one doesn't gate anything else's correctness.
-    const pointsOfInterest = useMemo(() => {
-        if (!renderOptions.showPois) return []
-        const { graph, heights, config } = model
-        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 15485863)
-        const stateStyles = states.states.map((s) => s.namingStyle)
-        const regionStyles = regions.regions.map((r) => r.namingStyle)
-        return placePointsOfInterest(graph, heights, config.seaLevel, climate.biome, rivers, settlementSites, rng, {
-            count: renderOptions.poiCount,
-            styleFor: (cell) => resolveNamingStyle(cell, states.owner, stateStyles, regions.owner, regionStyles),
-        })
-    }, [
-        model,
-        climate,
-        rivers,
-        settlementSites,
-        states,
-        regions,
-        renderOptions.poiCount,
-        renderOptions.showPois,
-        renderOptions.peopleSeed,
-    ])
-
     // A card describes one settlement; new land or new people may have moved it.
     useEffect(() => setSelected(null), [model, renderOptions.peopleSeed])
+    useEffect(() => {
+        if (suppressCard) setSelected(null)
+    }, [suppressCard])
 
     // Whether the view is still the fitted one: until someone pans or zooms,
     // a resize (the settings bar going away, say) fits the map again.
@@ -512,6 +398,7 @@ export const MapCanvas = ({
             const { graph, heights, config } = model
             const regionCentroids: Centroids = new Map()
             const stateCentroids: Centroids = new Map()
+            const provinceCentroids: Centroids = new Map()
 
             for (let i = 0; i < graph.cellCount; i++) {
                 const poly = graph.polygons[i]
@@ -542,13 +429,17 @@ export const MapCanvas = ({
                     ctx.fill()
                     ctx.globalAlpha = 1
                 }
-                if (renderOptions.showStates && states.owner[i] !== -1) {
+                if (renderOptions.showStates && politics.owner[i] !== -1) {
                     const [x, y] = graph.points[i]
-                    accumulateCentroid(stateCentroids, states.owner[i], x, y)
+                    accumulateCentroid(stateCentroids, politics.owner[i], x, y)
                     ctx.globalAlpha = 0.2
-                    ctx.fillStyle = states.states[states.owner[i]].color
+                    ctx.fillStyle = politics.byId.get(politics.owner[i])?.color ?? '#888'
                     ctx.fill()
                     ctx.globalAlpha = 1
+                }
+                if (renderOptions.showProvinces && provinces.owner[i] !== -1) {
+                    const [x, y] = graph.points[i]
+                    accumulateCentroid(provinceCentroids, provinces.owner[i], x, y)
                 }
 
                 if (renderOptions.showCellBorders) {
@@ -620,11 +511,40 @@ export const MapCanvas = ({
                 ctx.setLineDash([])
             }
 
+            if (renderOptions.showProvinces) {
+                ctx.setLineDash([5 / transform.scale, 3 / transform.scale])
+                ctx.strokeStyle = 'rgba(25, 20, 15, 0.8)'
+                ctx.lineWidth = 1.6 / transform.scale
+                ctx.lineJoin = 'round'
+                for (const path of provinces.borders) {
+                    if (path.length < 2) continue
+                    ctx.beginPath()
+                    ctx.moveTo(path[0][0], path[0][1])
+                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
+                    ctx.stroke()
+                }
+                ctx.setLineDash([])
+            }
+
             if (renderOptions.showStates) {
                 ctx.strokeStyle = 'rgba(20, 20, 20, 0.75)'
                 ctx.lineWidth = 2.5 / transform.scale
                 ctx.lineJoin = 'round'
-                for (const path of states.borders) {
+                for (const path of politics.borders) {
+                    if (path.length < 2) continue
+                    ctx.beginPath()
+                    ctx.moveTo(path[0][0], path[0][1])
+                    for (let p = 1; p < path.length; p++) ctx.lineTo(path[p][0], path[p][1])
+                    ctx.stroke()
+                }
+            }
+
+            // The picked kingdom or region: ember, over everything else.
+            if (highlightPaths.length > 0) {
+                ctx.strokeStyle = '#ffc35c'
+                ctx.lineWidth = 3.5 / transform.scale
+                ctx.lineJoin = 'round'
+                for (const path of highlightPaths) {
                     if (path.length < 2) continue
                     ctx.beginPath()
                     ctx.moveTo(path[0][0], path[0][1])
@@ -656,16 +576,36 @@ export const MapCanvas = ({
                 ctx.textAlign = 'start'
             }
 
+            if (renderOptions.showProvinces) {
+                ctx.font = '600 11px sans-serif'
+                ctx.textAlign = 'center'
+                ctx.textBaseline = 'middle'
+                for (const province of provinces.provinces) {
+                    const c = provinceCentroids.get(province.id)
+                    if (!c) continue
+                    const screenX = (c.x / c.count) * transform.scale + transform.x
+                    const screenY =
+                        (c.y / c.count) * transform.scale + transform.y + (renderOptions.showStates ? 16 : 0)
+                    const label = province.name.toUpperCase()
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
+                    ctx.lineWidth = 3
+                    ctx.strokeText(label, screenX, screenY)
+                    ctx.fillStyle = 'rgba(30, 25, 20, 0.85)'
+                    ctx.fillText(label, screenX, screenY)
+                }
+                ctx.textAlign = 'start'
+            }
+
             if (renderOptions.showStates) {
                 ctx.font = 'bold 16px serif'
                 ctx.textAlign = 'center'
                 ctx.textBaseline = 'middle'
-                for (const state of states.states) {
-                    const c = stateCentroids.get(state.id)
+                for (const kingdom of politics.kingdoms) {
+                    const c = stateCentroids.get(kingdom.id)
                     if (!c) continue
                     const screenX = (c.x / c.count) * transform.scale + transform.x
                     const screenY = (c.y / c.count) * transform.scale + transform.y
-                    const label = state.name.toUpperCase()
+                    const label = kingdomName(kingdom.id).toUpperCase()
                     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
                     ctx.lineWidth = 3.5
                     ctx.strokeText(label, screenX, screenY)
@@ -768,9 +708,13 @@ export const MapCanvas = ({
         climate,
         settlements,
         regions,
-        states,
+        politics,
+        provinces,
+        highlightPaths,
+        kingdomNames,
         pointsOfInterest,
         places,
+        renderOptions.showProvinces,
         renderOptions.showCellBorders,
         renderOptions.showCoastline,
         renderOptions.showRivers,
@@ -827,11 +771,17 @@ export const MapCanvas = ({
         const { graph, heights, config } = model
         const lines: string[] = [`Biome: ${BIOME_LABELS[climate.biome[cell]]}`]
 
-        const stateId = states.owner[cell]
-        lines.push(stateId !== -1 ? `Realm: ${states.states[stateId].name}` : 'Realm: Unclaimed wilderness')
+        const kingdomId = politics.owner[cell]
+        lines.push(kingdomId !== -1 ? `Kingdom: ${kingdomName(kingdomId)}` : 'Kingdom: Unclaimed wilderness')
 
-        const regionId = regions.owner[cell]
-        if (regionId !== -1) lines.push(`Region: ${regions.regions[regionId].name}`)
+        const provinceId = provinces.owner[cell]
+        if (provinceId !== -1) lines.push(`Region: ${provinces.provinces[provinceId].name}`)
+
+        const cultureId = regions.owner[cell]
+        if (cultureId !== -1) {
+            const culture = politics.cultures[cultureId]
+            lines.push(`Culture: ${culture?.name ?? regions.regions[cultureId].name}`)
+        }
 
         if (graph.neighbors[cell].some((n) => heights[n] < config.seaLevel)) lines.push('On the coast')
         if (riverCells.has(cell)) lines.push('On a river')
@@ -930,6 +880,25 @@ export const MapCanvas = ({
         }
 
         setSelected(closest)
+
+        // Tell the page which cell was clicked, for picking a kingdom or
+        // region; null when the click opened a marker's card instead.
+        if (closest) onPickArea?.(null)
+        else if (onPickArea) {
+            const mapX = (clickX - transform.x) / transform.scale
+            const mapY = (clickY - transform.y) / transform.scale
+            const { points } = model.graph
+            let best = -1
+            let bestDist = Infinity
+            for (let i = 0; i < points.length; i++) {
+                const d = (points[i][0] - mapX) ** 2 + (points[i][1] - mapY) ** 2
+                if (d < bestDist) {
+                    bestDist = d
+                    best = i
+                }
+            }
+            if (best !== -1) onPickArea(best)
+        }
     }
 
     // The card is a snapshot, but its name and key follow the library, so
@@ -959,10 +928,17 @@ export const MapCanvas = ({
                         ))}
                     </ul>
                 )}
-                {renderOptions.showStates && states.states.length > 0 && (
+                {renderOptions.showStates && politics.kingdoms.length > 0 && (
                     <ul aria-label="Kingdoms">
-                        {states.states.map((st) => (
-                            <li key={`k-${st.id}`}>{st.name}</li>
+                        {politics.kingdoms.map((k) => (
+                            <li key={`k-${k.id}`}>{kingdomName(k.id)}</li>
+                        ))}
+                    </ul>
+                )}
+                {renderOptions.showProvinces && provinces.provinces.length > 0 && (
+                    <ul aria-label="Regions">
+                        {provinces.provinces.map((p) => (
+                            <li key={`p-${p.id}`}>{p.name}</li>
                         ))}
                     </ul>
                 )}

@@ -1,8 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import styled from 'styled-components'
-import { Check, ChevronLeft, Layers, Lock, MoreHorizontal, RefreshCw, SlidersHorizontal, MapPin } from 'lucide-react'
-import { MapCanvas, PlaceNames, PlaceToName, placeKey } from '../components/mapgen/MapCanvas'
+import {
+    BookOpen,
+    Check,
+    ChevronLeft,
+    Layers,
+    Lock,
+    MoreHorizontal,
+    RefreshCw,
+    SlidersHorizontal,
+    MapPin,
+} from 'lucide-react'
+import { MapCanvas, MapHighlight, PlaceNames, PlaceToName, placeKey } from '../components/mapgen/MapCanvas'
+import {
+    ChangeKingdomPanel,
+    ContentsPanel,
+    ContentsTab,
+    KingdomPanel,
+    NEW_KINGDOM,
+    RegionPanel,
+} from '../components/mapgen/MapPanels'
+import { KeyedLink } from '../components/keys/KeyedLink'
 import {
     Display,
     DisplayNotice,
@@ -28,6 +47,10 @@ import { defaultMapConfig, generateMap, MapConfig } from '../mapgen/generate'
 import { TemplateName, TEMPLATES } from '../mapgen/heightmap'
 import { randomSeed } from '../mapgen/rng'
 import { defaultRenderOptions, RenderOptions } from '../mapgen/renderOptions'
+import { useMapLayers } from '../mapgen/useMapLayers'
+import { MapEdits, neighbouringKingdoms, nextKingdomId } from '../mapgen/politics'
+import { NamingStyle, resolveNamingStyle } from '../mapgen/naming'
+import { nameIdeas } from '../mapgen/nameIdeas'
 import { LibraryRow, nextKeyNumber, toKeyedEntry } from '../services/library'
 import { Json } from '../database-generated.types'
 
@@ -48,7 +71,25 @@ import { Json } from '../database-generated.types'
 type PlaceRef = { cell: number; generated: string; entry: string }
 
 /** What a saved map keeps in its library entry: enough to draw it again exactly. */
-type MapEntryData = { tool: 'maps'; config: MapConfig; render: RenderOptions; places?: PlaceRef[] }
+type MapEntryData = {
+    tool: 'maps'
+    config: MapConfig
+    render: RenderOptions
+    places?: PlaceRef[]
+    /** Changes to kingdoms, regions and cultures (see politics.ts). */
+    edits?: MapEdits
+}
+
+/** What a kingdom kept from a map keeps in its L entry. */
+type KingdomEntryData = { tool: 'maps'; kind: 'kingdom'; map: { entry: string; kingdom: number } }
+
+/** Which card a confirmed map has open over its top right corner. */
+type AreaPanel =
+    | { kind: 'kingdom'; id: number }
+    | { kind: 'change'; id: number }
+    | { kind: 'province'; id: number }
+    | { kind: 'contents' }
+    | null
 
 /** What a location named on a map keeps in its entry. */
 type PlaceEntryData = {
@@ -72,6 +113,7 @@ const readEntry = (row: LibraryRow) => {
         config: { ...defaultMapConfig, ...data.config },
         render: { ...defaultRenderOptions, ...data.render },
         places: Array.isArray(data.places) ? data.places : [],
+        edits: data.edits && typeof data.edits === 'object' ? data.edits : {},
     }
 }
 
@@ -150,6 +192,7 @@ const LAYERS: { key: keyof RenderOptions; label: string }[] = [
     { key: 'showRoads', label: 'Roads' },
     { key: 'showSettlements', label: 'Settlements' },
     { key: 'showStates', label: 'Kingdoms' },
+    { key: 'showProvinces', label: 'Regions' },
     { key: 'showRegions', label: 'Cultures' },
     { key: 'showPois', label: 'Places of interest' },
     { key: 'showCellBorders', label: 'Cell borders' },
@@ -329,6 +372,11 @@ const TopRight = styled(Overlay)`
     @media ${PHONE} {
         display: none;
     }
+`
+
+const TopButtons = styled.div`
+    display: flex;
+    gap: 8px;
 `
 
 const Popover = styled.div`
@@ -664,6 +712,11 @@ export const FantasyMap = () => {
     // Settlements named in the library. Kept with the map.
     const [places, setPlaces] = useState<PlaceRef[]>([])
     const [announce, setAnnounce] = useState('')
+    const [edits, setEdits] = useState<MapEdits>({})
+    const [area, setArea] = useState<AreaPanel>(null)
+    const [contentsTab, setContentsTab] = useState<ContentsTab>('places')
+    const [keepingKingdom, setKeepingKingdom] = useState(false)
+    const [nextL, setNextL] = useState<number | null>(null)
     const nameInput = useRef<HTMLInputElement>(null)
     const menuRef = useRef<HTMLDivElement>(null)
 
@@ -701,6 +754,8 @@ export const FantasyMap = () => {
             setConfig(saved.config)
             setRenderOptions(saved.render)
             setPlaces(saved.places)
+            setEdits(saved.edits)
+            setArea(null)
             setEntryId(row.id)
             setConfirmed(true)
             setStep('people')
@@ -800,7 +855,7 @@ export const FantasyMap = () => {
                 await library.update(entry.id, { name })
                 setAnnounce(`Renamed to ${name}`)
             } else {
-                const data: MapEntryData = { tool: 'maps', config, render: renderOptions, places }
+                const data: MapEntryData = { tool: 'maps', config, render: renderOptions, places, edits }
                 const row = await library.add({
                     category: 'M',
                     name,
@@ -824,6 +879,8 @@ export const FantasyMap = () => {
         setMenuOpen(false)
         setEntryId(null)
         setPlaces([])
+        setEdits({})
+        setArea(null)
         setConfirmed(false)
         setHistory([])
         setStep(keepLand ? 'people' : 'land')
@@ -907,13 +964,185 @@ export const FantasyMap = () => {
 
     const onSettlementCount = useCallback((c: { total: number; named: number }) => setCounts(c), [])
 
+    // --- Kingdoms, regions and cultures ------------------------------------------------
+
+    // Kept settlements keep their names when a culture's naming style changes.
+    const keptCells = useMemo(() => new Set(places.map((p) => p.cell)), [places])
+    const layers = useMapLayers(model, renderOptions, edits, keptCells)
+    const { politics, provinces, settlements } = layers
+
+    const entryById = (id: string | null) => (id ? library.entries.find((e) => e.id === id) ?? null : null)
+
+    // A kept kingdom shows its library name, so renaming it there renames it here.
+    const kingdomNames = useMemo(() => {
+        const names = new Map<number, string>()
+        for (const k of politics.kingdoms) {
+            const row = k.entry ? library.entries.find((e) => e.id === k.entry) : null
+            names.set(k.id, row?.name ?? k.name)
+        }
+        return names
+    }, [politics, library.entries])
+    const kingdomName = (id: number) => kingdomNames.get(id) ?? 'Unclaimed'
+
+    const placeName = (cell: number, generated: string) => placeNames.get(placeKey(cell, generated))?.name ?? generated
+
+    // Every change is saved with the map straight away, once it's in the library.
+    const changeEdits = (change: (e: MapEdits) => MapEdits) => {
+        const next = change(edits)
+        setEdits(next)
+        if (entry && confirmed) {
+            library
+                .update(entry.id, { data: { ...(entry.data as object), places, edits: next } as unknown as Json })
+                .catch((err: Error) => setMapError(`Couldn't save the change: ${err.message}`))
+        }
+    }
+
+    const editKingdom = (id: number, patch: Partial<NonNullable<MapEdits['kingdoms']>[string]>) =>
+        changeEdits((e) => ({ ...e, kingdoms: { ...e.kingdoms, [id]: { ...e.kingdoms?.[id], ...patch } } }))
+
+    const moveProvinces = (e: MapEdits, ids: number[], kingdom: number): MapEdits => ({
+        ...e,
+        provinces: { ...e.provinces, ...Object.fromEntries(ids.map((p) => [p, { kingdom }])) },
+    })
+
+    const renameKingdom = (id: number, name: string) => {
+        editKingdom(id, { name })
+        const row = entryById(politics.byId.get(id)?.entry ?? null)
+        if (row) library.update(row.id, { name }).catch(() => undefined)
+        setAnnounce(`Named ${name}`)
+    }
+
+    const keepKingdom = async (id: number) => {
+        const k = politics.byId.get(id)
+        if (!k || !entry) return
+        setKeepingKingdom(true)
+        try {
+            const name = kingdomName(id)
+            const data: KingdomEntryData = { tool: 'maps', kind: 'kingdom', map: { entry: entry.id, kingdom: id } }
+            const row = await library.add({
+                category: 'L',
+                name,
+                description: `Kingdom on ${entry.name} (${keyCode(toKeyedEntry(entry))}).`,
+                tags: ['Kingdom'],
+                data: data as unknown as Json,
+            })
+            editKingdom(id, { entry: row.id, name })
+            setAnnounce(`Kept as ${keyAccessibleName(toKeyedEntry(row))}`)
+        } catch (err) {
+            setMapError(`Couldn't keep the kingdom: ${(err as Error).message}`)
+        } finally {
+            setKeepingKingdom(false)
+        }
+    }
+
+    const mergeKingdoms = (into: number, other: number) => {
+        const otherName = kingdomName(other)
+        const moving = provinces.provinces.filter((p) => politics.provinceKingdom[p.id] === other).map((p) => p.id)
+        changeEdits((e) => moveProvinces(e, moving, into))
+        setArea({ kind: 'kingdom', id: into })
+        setAnnounce(`${otherName} joined ${kingdomName(into)}`)
+    }
+
+    const newKingdom = (e: MapEdits, name: string, style: NamingStyle, ids: number[]) => {
+        const id = nextKingdomId(layers.states, e)
+        const withKingdom = { ...e, kingdoms: { ...e.kingdoms, [id]: { name, created: { style } } } }
+        return { id, edits: moveProvinces(withKingdom, ids, id) }
+    }
+
+    const splitKingdom = (from: number, ids: number[], name: string) => {
+        const k = politics.byId.get(from)
+        if (!k) return
+        const made = newKingdom(edits, name, k.namingStyle, ids)
+        changeEdits(() => made.edits)
+        setArea({ kind: 'kingdom', id: made.id })
+        setAnnounce(`Split ${kingdomName(from)}: ${name} is a new kingdom`)
+    }
+
+    const moveProvince = (id: number, to: number | typeof NEW_KINGDOM) => {
+        const province = provinces.provinces[id]
+        if (!province) return
+        if (to === NEW_KINGDOM) {
+            const name = nameIdeas(province.namingStyle, 1, [province.name])[0] ?? `${province.name} realm`
+            const made = newKingdom(edits, name, province.namingStyle, [id])
+            changeEdits(() => made.edits)
+            setAnnounce(`${province.name} is now the kingdom of ${name}`)
+        } else {
+            changeEdits((e) => moveProvinces(e, [id], to))
+            setAnnounce(`${province.name} is now part of ${kingdomName(to)}`)
+        }
+    }
+
+    const editCulture = (id: number, patch: { name?: string; style?: NamingStyle }) =>
+        changeEdits((e) => ({ ...e, cultures: { ...e.cultures, [id]: { ...e.cultures?.[id], ...patch } } }))
+
+    // A click on the map picks a kingdom when Kingdoms is on, else a region when
+    // Regions is on; a click on a marker or nothing closes the card.
+    const onPickArea = (cell: number | null) => {
+        if (!confirmed) return
+        if (cell === null) {
+            if (area && area.kind !== 'contents') setArea(null)
+            return
+        }
+        setLayersOpen(false)
+        if (renderOptions.showStates && politics.owner[cell] !== -1) {
+            setArea({ kind: 'kingdom', id: politics.owner[cell] })
+        } else if (renderOptions.showProvinces && provinces.owner[cell] !== -1) {
+            setArea({ kind: 'province', id: provinces.owner[cell] })
+        } else setArea(null)
+    }
+
+    // A kingdom's card says which key keeping it will give.
+    const kingdomOpen = area?.kind === 'kingdom' ? area.id : null
+    useEffect(() => {
+        if (kingdomOpen === null || !campaign) return
+        nextKeyNumber(campaign.id, 'L').then(setNextL, () => setNextL(null))
+    }, [kingdomOpen, campaign])
+
+    // A card whose kingdom or region went away (merged, say) closes.
+    useEffect(() => {
+        if ((area?.kind === 'kingdom' || area?.kind === 'change') && !politics.byId.has(area.id)) setArea(null)
+    }, [area, politics])
+
+    // Escape closes the open card.
+    useEffect(() => {
+        if (!area) return
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isFieldKey(e.target)) setArea(null)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [area])
+
+    // The style a settlement's name is suggested in, as the map named it.
+    const styleForCell = (cell: number): NamingStyle => {
+        const culture = layers.regions.owner[cell]
+        const edited = culture !== -1 ? edits.cultures?.[culture]?.style : undefined
+        if (edited) return edited
+        return resolveNamingStyle(
+            cell,
+            layers.states.owner,
+            layers.states.states.map((st) => st.namingStyle),
+            layers.regions.owner,
+            layers.regions.regions.map((r) => r.namingStyle)
+        )
+    }
+
+    const canKeep = confirmed && signedIn && !!entry
+
     // --- Pieces ---------------------------------------------------------------------
 
     const landPreset = LAND_PRESETS.find((p) => matchesLand(p, config, renderOptions))
     const peoplePreset = PEOPLE_PRESETS.find((p) => matchesPeople(p, renderOptions))
+    const hintFor = () => {
+        if (renderOptions.showStates) return 'Kingdoms layer is on, so clicks pick kingdoms.'
+        if (renderOptions.showProvinces) return 'Regions layer is on, so clicks pick regions.'
+        if (!signedIn || !entry) return 'Sign in to save this map and keep its places.'
+        const left = Math.max(0, counts.total - counts.named)
+        return `Click any settlement to keep it or name it. ${left === 1 ? '1 is' : `${left} are`} still unnamed.`
+    }
     const layersOn = LAYERS.filter((l) => renderOptions[l.key]).length
     const layersLabel = layersOn === LAYERS.length ? 'All on' : `${layersOn} of ${LAYERS.length}`
-    const unnamed = Math.max(0, counts.total - counts.named)
+    const hint = hintFor()
 
     const title = entry?.name ?? 'New map'
     const subtitle = confirmed
@@ -928,6 +1157,200 @@ export const FantasyMap = () => {
         step === 'land'
             ? 'Using it keeps the coast, rivers and land. You can still change settlements, names and borders.'
             : 'Using it keeps the land and these settlements. You can still name every place.'
+
+    const highlight: MapHighlight | null =
+        area?.kind === 'kingdom' || area?.kind === 'change'
+            ? { kind: 'kingdom', id: area.id }
+            : area?.kind === 'province'
+            ? { kind: 'province', id: area.id }
+            : null
+
+    const cultureOfKingdom = (id: number) => {
+        const sizes = new Map<number, number>()
+        for (const p of politics.byId.get(id)?.provinces ?? []) {
+            const c = provinces.provinces[p].culture
+            if (c !== -1) sizes.set(c, (sizes.get(c) ?? 0) + provinces.provinces[p].size)
+        }
+        const top = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]
+        return top ? politics.cultures[top[0]]?.name ?? null : null
+    }
+
+    const capitalName = (cell: number) => {
+        const st = settlements.find((x) => x.cell === cell)
+        return st ? placeName(st.cell, st.name) : 'a settlement'
+    }
+
+    const settlementsIn = (inside: (cell: number) => boolean) => settlements.filter((st) => inside(st.cell))
+    const tierRank = { city: 0, town: 1, village: 2 } as const
+
+    const kingdomList = politics.kingdoms.map((k) => ({
+        id: k.id,
+        name: kingdomName(k.id),
+        regions: k.provinces.length,
+    }))
+
+    const panel = (() => {
+        if (!confirmed || !area) return null
+        const inline = phone
+        if (area.kind === 'kingdom') {
+            const k = politics.byId.get(area.id)
+            if (!k) return null
+            const inside = settlementsIn((cell) => politics.owner[cell] === k.id).sort(
+                (a, b) => tierRank[a.tier] - tierRank[b.tier]
+            )
+            const kept = entryById(k.entry)
+            return (
+                <KingdomPanel
+                    key={`k${k.id}`}
+                    inline={inline}
+                    name={kingdomName(k.id)}
+                    style={k.namingStyle}
+                    regionsCount={k.provinces.length}
+                    cultureName={cultureOfKingdom(k.id)}
+                    regionNames={k.provinces.map((p) => provinces.provinces[p].name)}
+                    capital={String(k.capital?.cell ?? '')}
+                    capitals={inside.map((st) => ({
+                        value: String(st.cell),
+                        label: `${placeName(st.cell, st.name)} · ${TIER_LABEL[st.tier].toLowerCase()}`,
+                    }))}
+                    ruler={k.ruler ?? ''}
+                    rulers={library.entries
+                        .filter((e) => e.category === 'N')
+                        .map((e) => ({ value: e.id, label: `${keyCode(toKeyedEntry(e))} ${e.name}` }))}
+                    kept={kept ? toKeyedEntry(kept) : null}
+                    keepNote={
+                        canKeep
+                            ? `Kept kingdoms get a key${
+                                  nextL ? ` (L${nextL})` : ''
+                              } and stay as they are if the map changes.`
+                            : 'Sign in and save the map to keep its kingdoms.'
+                    }
+                    keeping={canKeep ? keepingKingdom : null}
+                    onRename={(name) => renameKingdom(k.id, name)}
+                    onCapital={(cell) => editKingdom(k.id, { capital: cell })}
+                    onRuler={(ruler) => editKingdom(k.id, { ruler: ruler ?? undefined })}
+                    onKeep={() => keepKingdom(k.id)}
+                    onChange={() => setArea({ kind: 'change', id: k.id })}
+                    onClose={() => setArea(null)}
+                />
+            )
+        }
+        if (area.kind === 'change') {
+            const k = politics.byId.get(area.id)
+            if (!k) return null
+            const neighbours = neighbouringKingdoms(model.graph, politics, k.id).map((id) => ({
+                id,
+                name: kingdomName(id),
+                regions: politics.byId.get(id)?.provinces.length ?? 0,
+            }))
+            return (
+                <ChangeKingdomPanel
+                    key={`c${k.id}`}
+                    inline={inline}
+                    name={kingdomName(k.id)}
+                    style={k.namingStyle}
+                    regions={k.provinces.map((p) => ({
+                        id: p,
+                        name: provinces.provinces[p].name,
+                        settlements: settlementsIn((cell) => provinces.owner[cell] === p).length,
+                        capital: k.capital !== null && provinces.owner[k.capital.cell] === p,
+                    }))}
+                    neighbours={neighbours}
+                    onMerge={(other) => mergeKingdoms(k.id, other)}
+                    onSplit={(ids, name) => splitKingdom(k.id, ids, name)}
+                    onCancel={() => setArea({ kind: 'kingdom', id: k.id })}
+                />
+            )
+        }
+        if (area.kind === 'province') {
+            const p = provinces.provinces[area.id]
+            if (!p) return null
+            const inside = settlementsIn((cell) => provinces.owner[cell] === p.id)
+            return (
+                <RegionPanel
+                    key={`p${p.id}`}
+                    inline={inline}
+                    name={p.name}
+                    settlements={inside.map((st) => {
+                        const kept = placeNames.get(placeKey(st.cell, st.name))
+                        return kept ? <KeyedLink key={st.cell} entry={kept} dense /> : st.name
+                    })}
+                    kingdom={politics.provinceKingdom[p.id]}
+                    kingdoms={kingdomList}
+                    cultureName={p.culture !== -1 ? politics.cultures[p.culture]?.name ?? null : null}
+                    onMove={(to) => moveProvince(p.id, to)}
+                    onClose={() => setArea(null)}
+                />
+            )
+        }
+        return (
+            <ContentsPanel
+                inline={inline}
+                tab={contentsTab}
+                onTab={setContentsTab}
+                places={settlements.map((st) => ({
+                    cell: st.cell,
+                    name: st.name,
+                    detail: `${TIER_LABEL[st.tier]}${
+                        politics.owner[st.cell] !== -1 ? ` · ${kingdomName(politics.owner[st.cell])}` : ''
+                    }`,
+                    kept: placeNames.get(placeKey(st.cell, st.name)) ?? null,
+                }))}
+                kingdoms={politics.kingdoms.map((k) => {
+                    const kept = entryById(k.entry)
+                    return {
+                        id: k.id,
+                        name: kingdomName(k.id),
+                        detail: `${k.provinces.length === 1 ? '1 region' : `${k.provinces.length} regions`}${
+                            k.capital ? ` · capital ${capitalName(k.capital.cell)}` : ''
+                        }`,
+                        kept: kept ? toKeyedEntry(kept) : null,
+                    }
+                })}
+                regions={provinces.provinces.map((p) => ({
+                    id: p.id,
+                    name: p.name,
+                    detail:
+                        politics.provinceKingdom[p.id] !== -1
+                            ? `Part of ${kingdomName(politics.provinceKingdom[p.id])}`
+                            : 'No kingdom',
+                }))}
+                cultures={politics.cultures.map((c) => ({
+                    id: c.id,
+                    name: c.name,
+                    named: c.named,
+                    style: c.namingStyle,
+                    regions: c.provinces.length,
+                    unkeptPlaces: settlements.filter(
+                        (st) => layers.regions.owner[st.cell] === c.id && !keptCells.has(st.cell)
+                    ).length,
+                }))}
+                canKeep={canKeep}
+                onPlace={(cell) => {
+                    const st = settlements.find((x) => x.cell === cell)
+                    if (!st) return
+                    setArea(null)
+                    startNaming({ cell, tier: st.tier, name: st.name, style: styleForCell(cell) })
+                }}
+                onKingdom={(id) => {
+                    setRender('showStates', true)
+                    setArea({ kind: 'kingdom', id })
+                }}
+                onRegion={(id) => {
+                    setRender('showProvinces', true)
+                    setArea({ kind: 'province', id })
+                }}
+                onCultureName={(id, name) => editCulture(id, { name })}
+                onCultureStyle={(id, style) => editCulture(id, { style })}
+                onClose={() => setArea(null)}
+            />
+        )
+    })()
+
+    const toName =
+        settlements.filter((st) => !keptCells.has(st.cell)).length +
+        politics.kingdoms.filter((k) => !k.entry).length +
+        politics.cultures.filter((c) => !c.named).length
 
     const layersList = (
         <>
@@ -1315,6 +1738,11 @@ export const FantasyMap = () => {
         <MapCanvas
             model={model}
             renderOptions={renderOptions}
+            layers={layers}
+            kingdomNames={kingdomNames}
+            highlight={highlight}
+            onPickArea={onPickArea}
+            suppressCard={!!area}
             places={placeNames}
             onNamePlace={confirmed && signedIn && entry ? startNaming : undefined}
             namingHint={
@@ -1336,15 +1764,33 @@ export const FantasyMap = () => {
                 {canvas}
                 {screen}
                 <TopRight>
-                    <ActionPad
-                        $lit={layersOpen}
-                        aria-expanded={layersOpen}
-                        aria-controls="map-layers"
-                        onClick={() => setLayersOpen((v) => !v)}
-                    >
-                        <Layers size={16} aria-hidden />
-                        Layers <Muted>{layersLabel}</Muted>
-                    </ActionPad>
+                    <TopButtons>
+                        {confirmed && (
+                            <ActionPad
+                                $lit={area?.kind === 'contents'}
+                                aria-expanded={area?.kind === 'contents'}
+                                onClick={() => {
+                                    setLayersOpen(false)
+                                    setArea((a) => (a?.kind === 'contents' ? null : { kind: 'contents' }))
+                                }}
+                            >
+                                <BookOpen size={16} aria-hidden />
+                                Contents {toName > 0 && <Muted>{toName} to name</Muted>}
+                            </ActionPad>
+                        )}
+                        <ActionPad
+                            $lit={layersOpen}
+                            aria-expanded={layersOpen}
+                            aria-controls="map-layers"
+                            onClick={() => {
+                                if (area?.kind === 'contents') setArea(null)
+                                setLayersOpen((v) => !v)
+                            }}
+                        >
+                            <Layers size={16} aria-hidden />
+                            Layers <Muted>{layersLabel}</Muted>
+                        </ActionPad>
+                    </TopButtons>
                     {layersOpen && (
                         <Popover id="map-layers" role="group" aria-label="Layers">
                             {layersList}
@@ -1354,13 +1800,10 @@ export const FantasyMap = () => {
                 {confirmed && counts.total > 0 && (
                     <Hint>
                         <MapPin size={16} aria-hidden />
-                        {signedIn && entry
-                            ? `Click any settlement to keep it or name it. ${
-                                  unnamed === 1 ? '1 is' : `${unnamed} are`
-                              } still unnamed.`
-                            : 'Sign in to save this map and keep its places.'}
+                        {hint}
                     </Hint>
                 )}
+                {!phone && panel}
                 {namingPanel}
             </MapArea>
 
@@ -1405,13 +1848,14 @@ export const FantasyMap = () => {
                 <Sheet aria-label="Map settings">
                     {confirmed ? (
                         <>
-                            <Caption>
-                                {signedIn && entry
-                                    ? `Tap any settlement to keep it or name it. ${
-                                          unnamed === 1 ? '1 is' : `${unnamed} are`
-                                      } still unnamed.`
-                                    : 'Sign in to save this map and keep its places.'}
-                            </Caption>
+                            {panel ?? (
+                                <>
+                                    <Caption>{hint.replace('Click', 'Tap').replace('clicks', 'taps')}</Caption>
+                                    <Pad onClick={() => setArea({ kind: 'contents' })}>
+                                        Contents{toName > 0 && ` · ${toName} to name`}
+                                    </Pad>
+                                </>
+                            )}
                             <WellLabel>Layers</WellLabel>
                             <PhoneLayers>{layersList}</PhoneLayers>
                         </>

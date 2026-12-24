@@ -1,0 +1,248 @@
+import { useMemo } from 'react'
+import { MapModel } from './generate'
+import { computeWaterFlow, extractRivers, identifyLakes } from './hydrology'
+import { computeClimate, defaultClimateOptions } from './climate'
+import { pickSettlementSites, nameSettlements } from './settlements'
+import { generateRegions } from './regions'
+import { generateStates } from './states'
+import { placePointsOfInterest } from './pointsOfInterest'
+import { generateRoads } from './roads'
+import { resolveNamingStyle } from './naming'
+import { createRng } from './rng'
+import { RenderOptions } from './renderOptions'
+import { generateProvinces, provinceCountFor } from './provinces'
+import { applyEdits, MapEdits } from './politics'
+import { seededPlaceName } from './nameIdeas'
+
+/*
+ * Everything drawn on a map besides the terrain itself, derived from the
+ * model and the render options: water, climate, settlements, kingdoms,
+ * cultures, regions and places of interest. Shared by the canvas that draws
+ * them and the page that edits them, so both see the same kingdoms.
+ *
+ * `edits` are the owner's changes to kingdoms, regions and cultures (see
+ * politics.ts); `keptCells` are settlements kept in the library, whose names
+ * a culture's new naming style leaves alone.
+ */
+
+const NO_EDITS: MapEdits = {}
+const NO_CELLS: ReadonlySet<number> = new Set()
+
+export function useMapLayers(
+    model: MapModel,
+    renderOptions: RenderOptions,
+    edits: MapEdits = NO_EDITS,
+    keptCells: ReadonlySet<number> = NO_CELLS
+) {
+    // Shared by rivers and lakes below, so the flow (steepest-descent,
+    // accumulated flux) is computed once rather than twice.
+    const flow = useMemo(() => {
+        const { graph, heights, config } = model
+        return computeWaterFlow(graph, heights, (cell) => heights[cell] >= config.seaLevel)
+    }, [model])
+
+    // Same idea as coastline: derived from the model, cheap enough to redo
+    // whenever the density dial moves without touching the terrain itself.
+    const rivers = useMemo(() => {
+        const { graph, heights, config } = model
+        return extractRivers(
+            graph,
+            heights,
+            (cell) => heights[cell] >= config.seaLevel,
+            flow,
+            renderOptions.riverDensity
+        )
+    }, [model, flow, renderOptions.riverDensity])
+
+    // A lake is exactly the dead end a river's flow hits when it has nowhere
+    // lower left to drain — same flux-significance bar as rivers (the
+    // riverDensity dial), so one dial governs both instead of a separate
+    // lake-density control.
+    const lakes = useMemo(() => {
+        if (!renderOptions.showLakes) return []
+        const { graph, heights, config } = model
+        return identifyLakes(
+            graph,
+            heights,
+            (cell) => heights[cell] >= config.seaLevel,
+            flow,
+            renderOptions.riverDensity
+        )
+    }, [model, flow, renderOptions.riverDensity, renderOptions.showLakes])
+
+    // O(1) per-cell lookup for the main fill loop below, instead of
+    // scanning every lake's cell list once per cell.
+    const lakeCells = useMemo(() => {
+        const set = new Set<number>()
+        for (const lake of lakes) for (const cell of lake.cells) set.add(cell)
+        return set
+    }, [lakes])
+
+    // Reused by the click-to-inspect info card's "on a river" detail.
+    const riverCells = useMemo(() => {
+        const set = new Set<number>()
+        for (const river of rivers) for (const cell of river.cells) set.add(cell)
+        return set
+    }, [rivers])
+
+    // Depends on rivers (for the moisture bonus) as well as the model —
+    // still cheap (a BFS pass over land cells), so it's a redraw-time
+    // derivation rather than something that reruns the terrain pipeline.
+    const climate = useMemo(() => {
+        const { graph, heights, config } = model
+        return computeClimate(graph, heights, config.seaLevel, rivers, {
+            ...defaultClimateOptions,
+            temperatureBias: renderOptions.temperatureBias,
+            moistureBias: renderOptions.moistureBias,
+        })
+    }, [model, rivers, renderOptions.temperatureBias, renderOptions.moistureBias])
+
+    // Placement only — no names yet. Naming needs to know which state/region
+    // a site falls in, which isn't known until those layers exist below, so
+    // this deliberately stops at location + tier. A prime offset keeps this
+    // RNG stream decorrelated from the terrain pipeline's own.
+    const settlementSites = useMemo(() => {
+        const { graph, heights, config } = model
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 104729)
+        return pickSettlementSites(graph, heights, config.seaLevel, rivers, rng, {
+            count: renderOptions.settlementCount,
+        })
+    }, [model, rivers, renderOptions.settlementCount, renderOptions.peopleSeed])
+
+    // Connects cities/towns to their nearest few others by cost-weighted
+    // path over terrain. Only needs site locations/tiers, not names, so it
+    // doesn't have to wait on the naming stage below.
+    const roads = useMemo(() => {
+        if (!renderOptions.showRoads) return []
+        const { graph, heights, config } = model
+        return generateRoads(graph, heights, config.seaLevel, settlementSites, { neighborsPerSettlement: 2 })
+    }, [model, settlementSites, renderOptions.showRoads])
+
+    // Cultures — seeded independently of settlements, so a people's
+    // heartland isn't forced to be a city. Always computed (not just when
+    // shown): naming resolution below falls back to a region's style for
+    // any cell no state claims, so this needs to exist even while hidden.
+    const regions = useMemo(() => {
+        const { graph, heights, config } = model
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 224737)
+        return generateRegions(graph, heights, config.seaLevel, climate.biome, rng, renderOptions.regionCount)
+    }, [model, climate, renderOptions.regionCount, renderOptions.peopleSeed])
+
+    // Kingdoms — capitals are just the existing "city"-tier settlement
+    // sites, so political power lands wherever placement already decided
+    // the best sites are. Also always computed, for the same naming reason
+    // as regions above — a state's assigned style is what makes every
+    // settlement/POI inside its territory sound consistent.
+    const states = useMemo(() => {
+        const { graph, heights, config } = model
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 71317)
+        return generateStates(graph, heights, config.seaLevel, settlementSites, rng, renderOptions.stateCount)
+    }, [model, settlementSites, renderOptions.stateCount, renderOptions.peopleSeed])
+
+    // Now that states and regions exist, every site can resolve a style —
+    // state's wins, region's is the fallback — and settlements actually get
+    // named. A distinct offset again for a decorrelated, deterministic
+    // stream.
+    // The names as generated: one stream for the whole map, so this must stay
+    // exactly as it was or every saved map's names would change.
+    const baseSettlements = useMemo(() => {
+        const { config } = model
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 32452867)
+        const stateStyles = states.states.map((s) => s.namingStyle)
+        const regionStyles = regions.regions.map((r) => r.namingStyle)
+        return nameSettlements(
+            settlementSites,
+            (cell) => resolveNamingStyle(cell, states.owner, stateStyles, regions.owner, regionStyles),
+            rng
+        )
+    }, [model, settlementSites, states, regions, renderOptions.peopleSeed])
+
+    // A culture given a new naming style renames its unkept places, each from
+    // a seed of its own so no other place's name moves. Kept places keep the
+    // name they were kept under.
+    const settlements = useMemo(() => {
+        const cultureEdits = edits.cultures ?? {}
+        if (Object.values(cultureEdits).every((e) => !e?.style)) return baseSettlements
+        const seed = (renderOptions.peopleSeed ?? model.config.seed) + 32452867
+        const taken = new Set(baseSettlements.map((st) => st.name))
+        return baseSettlements.map((settlement) => {
+            const culture = regions.owner[settlement.cell]
+            const style = culture !== -1 ? cultureEdits[culture]?.style : undefined
+            if (!style || keptCells.has(settlement.cell)) return settlement
+            const name = seededPlaceName(style, createRng(seed + settlement.cell * 7919), taken)
+            if (!name) return settlement
+            taken.add(name)
+            return { ...settlement, name }
+        })
+    }, [baseSettlements, regions, edits.cultures, keptCells, renderOptions.peopleSeed, model])
+
+    // Dungeons, ruins, shrines, camps, landmarks — scored per-type against
+    // terrain/biome and distance from settlements (computed once and shared
+    // across all five scorers), but named the same state/region-first way
+    // as settlements. Independent RNG offset again for determinism without
+    // correlating with the other derived layers. Skipped entirely while
+    // hidden — this one doesn't gate anything else's correctness.
+    const pointsOfInterest = useMemo(() => {
+        if (!renderOptions.showPois) return []
+        const { graph, heights, config } = model
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 15485863)
+        const stateStyles = states.states.map((s) => s.namingStyle)
+        const regionStyles = regions.regions.map((r) => r.namingStyle)
+        return placePointsOfInterest(graph, heights, config.seaLevel, climate.biome, rivers, settlementSites, rng, {
+            count: renderOptions.poiCount,
+            styleFor: (cell) => resolveNamingStyle(cell, states.owner, stateStyles, regions.owner, regionStyles),
+        })
+    }, [
+        model,
+        climate,
+        rivers,
+        settlementSites,
+        states,
+        regions,
+        renderOptions.poiCount,
+        renderOptions.showPois,
+        renderOptions.peopleSeed,
+    ])
+
+    // Regions inside the kingdoms: what moves when a border changes. Seeded
+    // apart from everything above so adding them changed no existing map.
+    const provinces = useMemo(() => {
+        const { graph, heights, config } = model
+        const rng = createRng((renderOptions.peopleSeed ?? config.seed) + 6700417)
+        return generateProvinces(
+            graph,
+            heights,
+            config.seaLevel,
+            rng,
+            provinceCountFor(states.states.length),
+            states.owner,
+            regions.owner,
+            regions.regions.map((r) => r.namingStyle)
+        )
+    }, [model, states, regions, renderOptions.peopleSeed])
+
+    // The kingdoms as edited: regions moved, kingdoms merged, split, named.
+    const politics = useMemo(() => {
+        const { graph, heights, config } = model
+        return applyEdits(graph, heights, config.seaLevel, states, regions, provinces, settlementSites, edits)
+    }, [model, states, regions, provinces, settlementSites, edits])
+
+    return {
+        flow,
+        rivers,
+        lakes,
+        lakeCells,
+        riverCells,
+        climate,
+        settlementSites,
+        roads,
+        regions,
+        states,
+        settlements,
+        pointsOfInterest,
+        provinces,
+        politics,
+    }
+}
+
+export type MapLayers = ReturnType<typeof useMapLayers>
