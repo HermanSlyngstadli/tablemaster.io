@@ -26,7 +26,7 @@ import { KeyedLink } from '../components/keys/KeyedLink'
 import {
     Display,
     DisplayNotice,
-    Fader,
+    Fader as DeckFader,
     Kbd,
     Pad,
     RadioPads,
@@ -44,11 +44,11 @@ import { useCampaign } from '../contexts/CampaignContext'
 import { useLibrary } from '../contexts/LibraryContext'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { PLACES } from '../names/sources'
-import { defaultMapConfig, generateMap, MapConfig } from '../mapgen/generate'
+import { defaultMapConfig, MapConfig } from '../mapgen/generate'
 import { TemplateName, TEMPLATES } from '../mapgen/heightmap'
 import { randomSeed } from '../mapgen/rng'
 import { defaultRenderOptions, RenderOptions } from '../mapgen/renderOptions'
-import { useMapLayers } from '../mapgen/useMapLayers'
+import { useGeneratedMap } from '../mapgen/useGeneratedMap'
 import { CultureEdit, MapEdits, neighbouringKingdoms, nextKingdomId } from '../mapgen/politics'
 import { NamingStyle, resolveNamingStyle } from '../mapgen/naming'
 import { basisFromStyle, NameBasis, nameIdeas } from '../mapgen/nameIdeas'
@@ -590,6 +590,74 @@ const Shape = styled.div`
     }
 `
 
+/*
+ * A slider that moves freely while it's dragged and changes the map only
+ * once it's let go, or, from the keyboard, once the keys rest for a moment:
+ * each change can mean generating the whole map again, which takes too long
+ * to do on every step of a drag.
+ */
+const SETTLE_MS = 350
+
+const Fader = ({ value, onChange, ...props }: React.ComponentProps<typeof DeckFader>) => {
+    const [draft, setDraft] = useState<number | null>(null)
+    const pending = useRef<number | null>(null)
+    const held = useRef(false)
+    const timer = useRef<number | undefined>(undefined)
+    const onChangeRef = useRef(onChange)
+    onChangeRef.current = onChange
+
+    const commit = () => {
+        window.clearTimeout(timer.current)
+        const next = pending.current
+        pending.current = null
+        if (next === null) return
+        // Let the slider show where it stopped before the map is worked out.
+        requestAnimationFrame(() =>
+            window.setTimeout(() => {
+                onChangeRef.current(next)
+                if (pending.current === null) setDraft(null)
+            })
+        )
+    }
+
+    // A change still waiting when the slider goes away (its popover closed) is kept.
+    useEffect(
+        () => () => {
+            window.clearTimeout(timer.current)
+            if (pending.current !== null) onChangeRef.current(pending.current)
+        },
+        []
+    )
+
+    return (
+        <div
+            style={{ display: 'contents' }}
+            onPointerDown={() => {
+                held.current = true
+                const release = () => {
+                    held.current = false
+                    window.removeEventListener('pointerup', release)
+                    window.removeEventListener('pointercancel', release)
+                    commit()
+                }
+                window.addEventListener('pointerup', release)
+                window.addEventListener('pointercancel', release)
+            }}
+        >
+            <DeckFader
+                {...props}
+                value={draft ?? value}
+                onChange={(next) => {
+                    pending.current = next
+                    setDraft(next)
+                    window.clearTimeout(timer.current)
+                    if (!held.current) timer.current = window.setTimeout(commit, SETTLE_MS)
+                }}
+            />
+        </div>
+    )
+}
+
 const FineTuneButton = styled(Pad)`
     display: inline-flex;
     align-items: center;
@@ -743,8 +811,12 @@ export const FantasyMap = () => {
         }
     }, [menuOpen])
 
-    // The land only regenerates when its dials change; people and layers only redraw.
-    const model = useMemo(() => generateMap(config), [config])
+    // Kept settlements keep their names when a culture's naming style changes.
+    const keptCells = useMemo(() => new Set(places.map((p) => p.cell)), [places])
+    // Made in a worker: the land only regenerates when its dials change, people
+    // and layers only from the stage that changed.
+    const map = useGeneratedMap(config, renderOptions, edits, keptCells)
+    const { model, layers } = map
 
     // /map/fantasy?open=M3 opens a saved map once the library has loaded.
     const openCode = searchParams.get('open')?.toUpperCase() ?? null
@@ -971,9 +1043,6 @@ export const FantasyMap = () => {
 
     // --- Kingdoms, regions and cultures ------------------------------------------------
 
-    // Kept settlements keep their names when a culture's naming style changes.
-    const keptCells = useMemo(() => new Set(places.map((p) => p.cell)), [places])
-    const layers = useMapLayers(model, renderOptions, edits, keptCells)
     const { politics, provinces, settlements } = layers
 
     const entryById = (id: string | null) => (id ? library.entries.find((e) => e.id === id) ?? null : null)
@@ -1802,8 +1871,9 @@ export const FantasyMap = () => {
     const canvas = (
         <MapCanvas
             model={model}
-            renderOptions={renderOptions}
+            renderOptions={map.options}
             layers={layers}
+            generating={map.generating}
             kingdomNames={kingdomNames}
             highlight={highlight}
             onPickArea={onPickArea}

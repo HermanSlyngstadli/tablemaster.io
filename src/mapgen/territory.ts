@@ -113,28 +113,36 @@ export function pickSpreadSeeds(
     if (landCells.length === 0) return []
 
     const seeds: number[] = [landCells[Math.floor(rng() * landCells.length)]]
-    const chosen = new Set(seeds)
+    const chosen = new Uint8Array(graph.cellCount)
+    chosen[seeds[0]] = 1
+
+    // Each land cell's squared distance to its nearest seed so far, brought
+    // up to date as each seed is added rather than worked out again.
+    const nearest = new Float64Array(landCells.length).fill(Infinity)
+    const closer = (seed: number) => {
+        const [sx, sy] = graph.points[seed]
+        for (let i = 0; i < landCells.length; i++) {
+            const [cx, cy] = graph.points[landCells[i]]
+            const d = (sx - cx) ** 2 + (sy - cy) ** 2
+            if (d < nearest[i]) nearest[i] = d
+        }
+    }
+    closer(seeds[0])
 
     while (seeds.length < count && seeds.length < landCells.length) {
         let best = -1
         let bestDist = -1
-        for (const cell of landCells) {
-            if (chosen.has(cell)) continue
-            const [cx, cy] = graph.points[cell]
-            let minDist = Infinity
-            for (const seed of seeds) {
-                const [sx, sy] = graph.points[seed]
-                const d = (sx - cx) ** 2 + (sy - cy) ** 2
-                if (d < minDist) minDist = d
-            }
-            if (minDist > bestDist) {
-                bestDist = minDist
-                best = cell
+        for (let i = 0; i < landCells.length; i++) {
+            if (chosen[landCells[i]]) continue
+            if (nearest[i] > bestDist) {
+                bestDist = nearest[i]
+                best = landCells[i]
             }
         }
         if (best === -1) break
         seeds.push(best)
-        chosen.add(best)
+        chosen[best] = 1
+        closer(best)
     }
 
     return seeds

@@ -60,23 +60,46 @@ function spreadBlob(
     sign: 1 | -1
 ) {
     const scale = hopScaleExponent(graph)
-    const heightAt = new Map<number, number>([[startCell, startHeight]])
-    const queue = [startCell]
+    const { heightAt, seen, queue } = blobScratch(graph.cellCount)
+    // A cell has a height in this blob once seen[cell] is this blob's mark.
+    const mark = ++blobMark
+    heightAt[startCell] = startHeight
+    seen[startCell] = mark
+    queue[0] = startCell
+    let head = 0
+    let tail = 1
 
-    while (queue.length) {
-        const cell = queue.shift() as number
-        const h = heightAt.get(cell) as number
+    while (head < tail) {
+        const cell = queue[head++]
+        const h = heightAt[cell]
         applyDelta(heights, cell, h, sign)
         if (h < 1) continue
 
         for (const neighbor of graph.neighbors[cell]) {
-            if (heightAt.has(neighbor)) continue
+            if (seen[neighbor] === mark) continue
             const decay = Math.pow(pick(rng, decayRange), scale)
             const neighborHeight = h * decay
-            heightAt.set(neighbor, neighborHeight)
-            if (neighborHeight >= 1) queue.push(neighbor)
+            heightAt[neighbor] = neighborHeight
+            seen[neighbor] = mark
+            if (neighborHeight >= 1) queue[tail++] = neighbor
         }
     }
+}
+
+// Reused by every blob: a map spreads hundreds of them, and each used to
+// make its own Map and queue. Heights stay 64-bit, as the Map kept them.
+let blobMark = 0
+let scratch: { heightAt: Float64Array; seen: Int32Array; queue: Int32Array } | null = null
+function blobScratch(cellCount: number) {
+    if (!scratch || scratch.seen.length !== cellCount || blobMark > 2_000_000_000) {
+        scratch = {
+            heightAt: new Float64Array(cellCount),
+            seen: new Int32Array(cellCount),
+            queue: new Int32Array(cellCount),
+        }
+        blobMark = 0
+    }
+    return scratch
 }
 
 // Decay controls how far a single hill/trough reaches before dying out —
