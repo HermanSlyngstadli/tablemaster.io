@@ -8,6 +8,7 @@
 // now comes from regionCount/stateCount instead of a manual style pick.
 export interface RenderOptions {
     showCellBorders: boolean // faint stroke outlining each voronoi cell
+    showHexGrid?: boolean // a hex grid drawn over the map, for measuring travel; the cells stay underneath
     showCoastline: boolean
     coastlineSmoothing: number // Chaikin corner-cutting iterations, 0-3
     showRivers: boolean
@@ -34,7 +35,9 @@ export interface RenderOptions {
 }
 
 export const defaultRenderOptions: RenderOptions = {
-    showCellBorders: true,
+    // The cells are what the map is made of, but it is drawn smooth over them.
+    showCellBorders: false,
+    showHexGrid: false,
     showCoastline: true,
     coastlineSmoothing: 2,
     showRivers: true,

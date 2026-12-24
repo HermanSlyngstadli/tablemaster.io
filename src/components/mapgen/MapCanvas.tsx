@@ -14,7 +14,19 @@ import type { NamingStyle } from '../../mapgen/naming'
 import { KeyedLink } from '../keys/KeyedLink'
 import { KeyedEntry } from '../keys/keys'
 import { Button } from '../Button'
-import { buildScene, drawPicture, intersect, mapRect, paintPicture, Picture, pictureFits, Transform } from './mapScene'
+import {
+    buildScene,
+    drawPicture,
+    intersect,
+    mapRect,
+    paintPicture,
+    Picture,
+    pictureFits,
+    Scene,
+    terrainPictures,
+    Transform,
+} from './mapScene'
+import type { GeneratedMap } from '../../mapgen/useGeneratedMap'
 
 /** A settlement as the naming panel needs it. */
 export type PlaceToName = { cell: number; tier: SettlementTier; name: string; style: NamingStyle }
@@ -52,6 +64,11 @@ const CLICK_TOLERANCE = 4
 // A click that moved less than this many screen pixels between pointerdown
 // and pointerup counts as a click; anything more was a drag-to-pan.
 const CLICK_MOVE_THRESHOLD = 5
+// How far the view can zoom, as screen pixels per map unit.
+const clampScale = (scale: number) => Math.min(8, Math.max(0.2, scale))
+// Two taps closer than this, in time and in screen pixels, zoom in.
+const DOUBLE_TAP_MS = 300
+const DOUBLE_TAP_DISTANCE = 30
 
 // The info card's content is a plain snapshot resolved at click time, not a
 // live reference — simpler than keeping a floating card in sync with
@@ -210,6 +227,8 @@ function clampTransform(
 export type MapHighlight = { kind: 'kingdom' | 'province' | 'culture'; id: number }
 
 type MapCanvasProps = {
+    /** Paints part of the map sharper, for a close view (from useGeneratedMap). */
+    paintTile?: GeneratedMap['paintTile']
     model: MapModel
     renderOptions: RenderOptions
     /** From the page's useGeneratedMap, so the page and the canvas share one set of kingdoms. */
@@ -308,6 +327,7 @@ export const MapCanvas = ({
     zoomButtons = false,
     onSettlementCount,
     generating = false,
+    paintTile,
 }: MapCanvasProps) => {
     const containerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -363,7 +383,7 @@ export const MapCanvas = ({
     // The map-space drawing as a few batched paths, rebuilt only when what's
     // drawn changes, never for a pan or zoom.
     const scene = useMemo(
-        () => buildScene(model, renderOptions, layers, coastline),
+        () => buildScene(model, renderOptions, layers),
         [
             model,
             coastline,
@@ -371,10 +391,13 @@ export const MapCanvas = ({
             layers.lakeCells,
             layers.roads,
             layers.climate,
+            layers.terrainImage,
+            layers.shore,
             layers.regions,
             layers.politics,
             layers.provinces,
             renderOptions.showCellBorders,
+            renderOptions.showHexGrid,
             renderOptions.showCoastline,
             renderOptions.showRivers,
             renderOptions.showLakes,
@@ -424,8 +447,60 @@ export const MapCanvas = ({
     // of the view (plus a margin) once a pan or zoom settles.
     const wholeMap = useRef<Picture | null>(null)
     const viewPicture = useRef<Picture | null>(null)
-    const latest = useRef({ model, scene })
-    latest.current = { model, scene }
+    const latest = useRef({ model, scene, paintTile })
+    latest.current = { model, scene, paintTile }
+
+    // Close up, the land is painted again for the view, sharp, in the worker:
+    // the scene's own picture has one pixel per map unit.
+    const detail = useRef<{ scene: Scene; scale: number; part: NonNullable<Scene['detail']> } | null>(null)
+    const withDetail = (sc: Scene): Scene =>
+        detail.current && detail.current.scene === sc ? { ...sc, detail: detail.current.part } : sc
+
+    const askForDetail = () => {
+        const { width, height, dpr } = viewSize.current
+        const { model: m, scene: sc, paintTile: paint } = latest.current
+        const t = transformRef.current
+        if (!paint || !width || !height) return
+        const pixelsPerUnit = t.scale * dpr
+        // Up to a little past one pixel per unit, the whole-map picture is sharp enough.
+        if (pixelsPerUnit <= 1.3) return
+        const { width: mapWidth, height: mapHeight } = m.graph
+        const view = { x: -t.x / t.scale, y: -t.y / t.scale, width: width / t.scale, height: height / t.scale }
+        const have = detail.current
+        if (
+            have &&
+            have.scene === sc &&
+            have.scale <= (1 / pixelsPerUnit) * 1.05 &&
+            have.part.terrain.x <= Math.max(0, view.x) &&
+            have.part.terrain.y <= Math.max(0, view.y) &&
+            have.part.terrain.x + have.part.terrain.width >= Math.min(mapWidth, view.x + view.width) &&
+            have.part.terrain.y + have.part.terrain.height >= Math.min(mapHeight, view.y + view.height)
+        )
+            return
+        // The view and a margin, on the map, at most about 8 million pixels.
+        const x0 = Math.max(0, view.x - view.width / 8)
+        const y0 = Math.max(0, view.y - view.height / 8)
+        const x1 = Math.min(mapWidth, view.x + (view.width * 9) / 8)
+        const y1 = Math.min(mapHeight, view.y + (view.height * 9) / 8)
+        let scale = 1 / pixelsPerUnit
+        scale = Math.max(scale, Math.sqrt(((x1 - x0) * (y1 - y0)) / 8e6))
+        const region = {
+            x: Math.floor(x0 / scale) * scale,
+            y: Math.floor(y0 / scale) * scale,
+            width: Math.ceil((x1 - x0) / scale) + 1,
+            height: Math.ceil((y1 - y0) / scale) + 1,
+            scale,
+        }
+        void paint(region).then((image) => {
+            if (!image || latest.current.scene !== sc) return
+            const part = terrainPictures(image)
+            if (!part) return
+            detail.current = { scene: sc, scale: image.scale, part }
+            viewPicture.current = null
+            paintView()
+            schedulePaint()
+        })
+    }
 
     const fitFor = (width: number, height: number): Transform => {
         const { graph } = latest.current.model
@@ -453,7 +528,8 @@ export const MapCanvas = ({
 
     const paintView = () => {
         const { width, height, dpr } = viewSize.current
-        const { model: m, scene: sc } = latest.current
+        const { model: m } = latest.current
+        const sc = withDetail(latest.current.scene)
         const t = transformRef.current
         const screen = { left: 0, top: 0, width: Math.floor(width * dpr), height: Math.floor(height * dpr) }
         const onMap = mapRect(t, m.graph.width, m.graph.height, dpr)
@@ -494,6 +570,7 @@ export const MapCanvas = ({
         settleTimer.current = window.setTimeout(() => {
             paintView()
             schedulePaint()
+            askForDetail()
         }, 150)
     }
 
@@ -514,6 +591,7 @@ export const MapCanvas = ({
             transformRef.current = fitted.current ? fitFor(width, height) : clampToView(transformRef.current)
             paintWholeMap()
             paintView()
+            askForDetail()
             // Resizing cleared the canvas, so draw now rather than next frame.
             paintFrameRef.current()
         }
@@ -539,8 +617,10 @@ export const MapCanvas = ({
     useEffect(() => {
         paintWholeMap()
         viewPicture.current = null
+        detail.current = null
         paintView()
         schedulePaint()
+        askForDetail()
     }, [scene])
 
     // Labels, markers and the outline follow every render.
@@ -699,7 +779,7 @@ export const MapCanvas = ({
     // The + and − buttons zoom around the middle of the view.
     const zoomAround = (cx: number, cy: number, factor: number) => {
         const t = transformRef.current
-        const newScale = Math.min(8, Math.max(0.2, t.scale * factor))
+        const newScale = clampScale(t.scale * factor)
         // Keep whatever map point is under the cursor fixed on screen as the
         // scale changes, so the view zooms toward where you're pointing.
         const mapX = (cx - t.x) / t.scale
@@ -779,21 +859,88 @@ export const MapCanvas = ({
         lines: [POI_FLAVOR[poi.type], ...describeCell(poi.cell)],
     })
 
+    // Every finger (or the mouse) on the map, by pointer, in canvas pixels.
+    // One pans; two pinch: the view zooms around the point between them and
+    // pans as that point moves.
+    const pointers = useRef(new Map<number, { x: number; y: number }>())
+    const pinch = useRef<{ distance: number; middle: { x: number; y: number }; transform: Transform } | null>(null)
+    const lastTap = useRef<{ time: number; x: number; y: number } | null>(null)
+
+    const canvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+    }
+    const twoFingers = () => {
+        const [a, b] = [...pointers.current.values()]
+        return { distance: Math.hypot(a.x - b.x, a.y - b.y), middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }
+    }
+    const startPinch = () => {
+        const { distance, middle } = twoFingers()
+        pinch.current = { distance: Math.max(1, distance), middle, transform: transformRef.current }
+        dragOrigin.current = null
+        // A pinch is never a tap.
+        pointerDownScreen.current = null
+        lastTap.current = null
+    }
+    // Back to one finger after a pinch: it pans on from where it is.
+    const dragFrom = (point: { x: number; y: number }) => {
+        const t = transformRef.current
+        dragOrigin.current = { x: point.x - t.x, y: point.y - t.y }
+    }
+
     const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        const transform = transformRef.current
-        dragOrigin.current = { x: e.clientX - transform.x, y: e.clientY - transform.y }
-        pointerDownScreen.current = { x: e.clientX, y: e.clientY }
         e.currentTarget.setPointerCapture(e.pointerId)
+        const point = canvasPoint(e)
+        pointers.current.set(e.pointerId, point)
+        if (pointers.current.size === 2) {
+            startPinch()
+            return
+        }
+        if (pointers.current.size > 2) return
+        dragFrom(point)
+        pointerDownScreen.current = { x: e.clientX, y: e.clientY }
     }
 
     const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        if (!pointers.current.has(e.pointerId)) return
+        const point = canvasPoint(e)
+        pointers.current.set(e.pointerId, point)
+        const start = pinch.current
+        if (start && pointers.current.size >= 2) {
+            const { distance, middle } = twoFingers()
+            const t0 = start.transform
+            const scale = clampScale(t0.scale * (distance / start.distance))
+            // The map point that was between the fingers stays between them.
+            const mapX = (start.middle.x - t0.x) / t0.scale
+            const mapY = (start.middle.y - t0.y) / t0.scale
+            setView({ scale, x: middle.x - mapX * scale, y: middle.y - mapY * scale })
+            return
+        }
         const origin = dragOrigin.current
         if (!origin) return
-        setView({ ...transformRef.current, x: e.clientX - origin.x, y: e.clientY - origin.y })
+        setView({ ...transformRef.current, x: point.x - origin.x, y: point.y - origin.y })
+    }
+
+    // A finger lifted or cancelled: the gesture carries on with the ones left.
+    const releasePointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        pointers.current.delete(e.pointerId)
+        if (pointers.current.size >= 2) startPinch()
+        else if (pinch.current) {
+            pinch.current = null
+            const [left] = [...pointers.current.values()]
+            if (left) dragFrom(left)
+        }
+        if (pointers.current.size === 0) dragOrigin.current = null
+    }
+
+    const onPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        releasePointer(e)
+        pointerDownScreen.current = null
     }
 
     const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        dragOrigin.current = null
+        releasePointer(e)
+        if (pointers.current.size > 0) return
 
         const start = pointerDownScreen.current
         pointerDownScreen.current = null
@@ -803,6 +950,23 @@ export const MapCanvas = ({
         const rect = e.currentTarget.getBoundingClientRect()
         const clickX = e.clientX - rect.left
         const clickY = e.clientY - rect.top
+
+        // On a touch screen, a second tap close by zooms in there.
+        if (e.pointerType === 'touch') {
+            const tap = lastTap.current
+            const now = e.timeStamp
+            if (
+                tap &&
+                now - tap.time < DOUBLE_TAP_MS &&
+                Math.hypot(clickX - tap.x, clickY - tap.y) < DOUBLE_TAP_DISTANCE
+            ) {
+                lastTap.current = null
+                zoomAround(clickX, clickY, 2)
+                return
+            }
+            lastTap.current = { time: now, x: clickX, y: clickY }
+        }
+
         const transform = transformRef.current
 
         // Settlements take priority over POIs when markers overlap — they're
@@ -869,6 +1033,7 @@ export const MapCanvas = ({
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
+                onPointerCancel={onPointerCancel}
                 role="img"
                 aria-label="Generated map. The named places on it are listed below."
             />

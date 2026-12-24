@@ -17,7 +17,14 @@ export type Case = {
     kept?: number[]
 }
 
-const config = (seed: number, more: Partial<MapConfig> = {}): MapConfig => ({ ...defaultMapConfig, seed, ...more })
+// Version 1 unless a case says otherwise: those fingerprints were recorded before versions existed.
+const config = (seed: number, more: Partial<MapConfig> = {}): MapConfig => ({
+    ...defaultMapConfig,
+    generatorVersion: 1,
+    seed,
+    ...more,
+})
+const v2 = (seed: number, more: Partial<MapConfig> = {}) => config(seed, { generatorVersion: 2, ...more })
 
 const everything: RenderOptions = {
     ...defaultRenderOptions,
@@ -74,6 +81,13 @@ export const CASES: Case[] = [
         edits,
         kept: [1],
     },
+    // Saved before versions existed: no generatorVersion at all.
+    { name: 'seed 11, unversioned', config: config(11, { generatorVersion: undefined }), options: defaultRenderOptions },
+    { name: 'v2 seed 11, defaults', config: v2(11), options: defaultRenderOptions },
+    { name: 'v2 seed 48213, every layer', config: v2(48213), options: everything },
+    { name: 'v2 seed 900001, archipelago', config: v2(900001, { template: 'archipelago', seaLevel: 24 }), options: everything },
+    { name: 'v2 seed 4242, busy people, edited', config: v2(4242), options: busy, edits, kept: [0, 3, 5] },
+    { name: 'v2 seed 77, pangea', config: v2(77, { template: 'pangea', seaLevel: 12 }), options: everything },
 ]
 
 export const modelFor = (c: Case): MapModel => generateMap(c.config)
@@ -129,10 +143,29 @@ export function fingerprint(value: unknown): string {
     return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0')
 }
 
-/** The model's fingerprint, leaving out its Delaunay helper. */
-export const modelFingerprint = (model: MapModel) =>
-    fingerprint({
+/**
+ * The model's fingerprint, leaving out its Delaunay helper. Version 1 leaves
+ * out its version too, so it prints exactly as maps did before versions.
+ */
+export const modelFingerprint = (model: MapModel) => {
+    const { generatorVersion, ...config } = model.config
+    return fingerprint({
         graph: { ...model.graph, delaunay: undefined },
         heights: model.heights,
-        config: model.config,
+        config: generatorVersion === 2 ? model.config : config,
+        terrain: model.terrain,
     })
+}
+
+/** Each part of the carved terrain on its own, so a change shows which stage moved. */
+export const terrainFingerprints = (model: MapModel): Record<string, string> => {
+    if (!model.terrain) return {}
+    const t = model.terrain
+    return {
+        'terrain.elevation': fingerprint(t.elevation),
+        'terrain.drainage': fingerprint([t.receiver, t.order]),
+        'terrain.flow': fingerprint(t.flow),
+        'terrain.precipitation': fingerprint(t.precipitation),
+        'terrain.lakeDepth': fingerprint(t.lakeDepth),
+    }
+}
