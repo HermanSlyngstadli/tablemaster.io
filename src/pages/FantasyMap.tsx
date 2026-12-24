@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import styled from 'styled-components'
 import { Check, ChevronLeft, Layers, Lock, MoreHorizontal, RefreshCw, SlidersHorizontal, MapPin } from 'lucide-react'
 import { MapCanvas, PlaceNames, PlaceToName, placeKey } from '../components/mapgen/MapCanvas'
@@ -18,7 +18,6 @@ import { Notice } from '../components/Notice'
 import { Button } from '../components/Button'
 import { PanelActions, SavesAs, ToolPanel } from '../components/ToolPanel'
 import { NamePicker } from '../components/names/NamePicker'
-import { KeyedLink } from '../components/keys/KeyedLink'
 import { keyAccessibleName, keyCode } from '../components/keys/keys'
 import { useAuth } from '../contexts/AuthContext'
 import { useCampaign } from '../contexts/CampaignContext'
@@ -216,10 +215,13 @@ const ScreenCard = styled(Display)`
     }
 `
 
-const ScreenRow = styled.div`
+// A confirmed map's row holds only the title and ···, so it never wraps: the
+// menu opens from the button's right edge and would leave the screen if the
+// button dropped to the start of a line of its own.
+const ScreenRow = styled.div<{ $nowrap?: boolean }>`
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: ${(p) => (p.$nowrap ? 'nowrap' : 'wrap')};
     gap: 8px 10px;
 `
 
@@ -229,16 +231,45 @@ const ScreenTitle = styled.div`
 
     h1 {
         display: flex;
-        align-items: center;
+        align-items: baseline;
         gap: 8px;
         margin: 0;
         font: 700 18px / 1.2 var(--tm-font);
         color: var(--tm-deck-selected);
     }
+    /* A long map name is cut short, keeping its key in view */
+    h1 > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    p {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
     p {
         margin: 2px 0 0;
         font-size: 14px;
         color: var(--tm-on-plum-muted);
+    }
+`
+
+// The map's key beside its name (board 23), linking to its library entry.
+const KeyLink = styled(Link)`
+    flex: none;
+    font: 700 15px / 1.2 var(--tm-font);
+    color: var(--tm-deck-sky);
+    text-decoration: none;
+
+    &:hover {
+        text-decoration: underline;
+    }
+    &:focus-visible {
+        outline: 2px solid var(--tm-deck-sky);
+        outline-offset: 2px;
+        border-radius: 2px;
     }
 `
 
@@ -626,6 +657,26 @@ export const FantasyMap = () => {
     const [places, setPlaces] = useState<PlaceRef[]>([])
     const [announce, setAnnounce] = useState('')
     const nameInput = useRef<HTMLInputElement>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
+
+    // The ··· menu closes on Escape (focus back on its button) or a click outside it.
+    useEffect(() => {
+        if (!menuOpen) return
+        const onPointer = (e: PointerEvent) => {
+            if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
+        }
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return
+            setMenuOpen(false)
+            menuRef.current?.querySelector('button')?.focus()
+        }
+        document.addEventListener('pointerdown', onPointer)
+        document.addEventListener('keydown', onKey)
+        return () => {
+            document.removeEventListener('pointerdown', onPointer)
+            document.removeEventListener('keydown', onKey)
+        }
+    }, [menuOpen])
 
     // The land only regenerates when its dials change; people and layers only redraw.
     const model = useMemo(() => generateMap(config), [config])
@@ -1149,7 +1200,7 @@ export const FantasyMap = () => {
     )
 
     const confirmedButtons = (
-        <div style={{ position: 'relative' }}>
+        <div ref={menuRef} style={{ position: 'relative' }}>
             <IconPad
                 aria-label="More for this map"
                 aria-expanded={menuOpen}
@@ -1185,11 +1236,18 @@ export const FantasyMap = () => {
 
     const screen = (
         <ScreenCard>
-            <ScreenRow>
+            <ScreenRow $nowrap={confirmed && mapName === null}>
                 <ScreenTitle>
                     <h1>
-                        {title}
-                        {confirmed && entry && <KeyedLink entry={toKeyedEntry(entry)} dense />}
+                        <span title={title}>{title}</span>
+                        {confirmed && entry && (
+                            <KeyLink
+                                to={toKeyedEntry(entry).to}
+                                aria-label={`${keyAccessibleName(toKeyedEntry(entry))}, open in the library`}
+                            >
+                                {keyCode(toKeyedEntry(entry))}
+                            </KeyLink>
+                        )}
                     </h1>
                     <p>{subtitle}</p>
                 </ScreenTitle>
