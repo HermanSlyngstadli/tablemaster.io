@@ -6,21 +6,123 @@ import { Point } from './points'
 // above this, so it never merges genuinely distinct vertices.
 const PRECISION = 2
 
-function vertexKey(p: Point): string {
-    return `${p[0].toFixed(PRECISION)},${p[1].toFixed(PRECISION)}`
-}
-
-function edgeKey(a: Point, b: Point): string {
-    const ka = vertexKey(a)
-    const kb = vertexKey(b)
-    return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
-}
-
 type Segment = [Point, Point]
 
-interface EdgeInfo {
-    segment: Segment
-    cells: number[]
+/*
+ * Every edge two cells share, found once per cell graph: matching up the
+ * cells' corners by text key is most of the work of tracing a border, and
+ * it's the same for every border on one map. Edges are kept in the order
+ * they were first met, and each corner gets a number, so tracing gives
+ * exactly the paths the text keys gave.
+ */
+interface SharedEdges {
+    segments: Segment[]
+    cellA: Int32Array
+    cellB: Int32Array
+    /** The corner number at each segment's two ends. */
+    from: Int32Array
+    to: Int32Array
+    corners: number
+}
+
+/** A coordinate in hundredths, rounded as toFixed(PRECISION) rounds it. */
+const hundredths = (v: number) => {
+    const scaled = v * 100
+    // Near a tie, multiplying can round the other way: ask toFixed.
+    if (Math.abs(scaled - Math.floor(scaled) - 0.5) < 1e-6) return Math.round(Number(v.toFixed(PRECISION)) * 100)
+    return Math.round(scaled)
+}
+
+/** Numbers each distinct pair of non-negative whole numbers in the order first asked for. */
+class PairTable {
+    private keysA: Int32Array
+    private keysB: Int32Array
+    private ids: Int32Array
+    private mask: number
+    size = 0
+
+    constructor(capacity: number) {
+        let slots = 16
+        while (slots < capacity * 2) slots *= 2
+        this.keysA = new Int32Array(slots)
+        this.keysB = new Int32Array(slots)
+        this.ids = new Int32Array(slots).fill(-1)
+        this.mask = slots - 1
+    }
+
+    idFor(a: number, b: number): number {
+        let slot = (Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca6b)) & this.mask
+        for (;;) {
+            const id = this.ids[slot]
+            if (id === -1) {
+                this.keysA[slot] = a
+                this.keysB[slot] = b
+                this.ids[slot] = this.size
+                return this.size++
+            }
+            if (this.keysA[slot] === a && this.keysB[slot] === b) return id
+            slot = (slot + 1) & this.mask
+        }
+    }
+}
+
+const sharedEdgesCache = new WeakMap<CellGraph, SharedEdges>()
+
+function sharedEdges(graph: CellGraph): SharedEdges {
+    const cached = sharedEdgesCache.get(graph)
+    if (cached) return cached
+
+    let sides = 0
+    for (const poly of graph.polygons) if (poly && poly.length >= 2) sides += poly.length
+
+    // Corners and edges are each found by a pair of whole numbers, in a
+    // table sized for every polygon side: much quicker than Maps here.
+    const corners = new PairTable(sides)
+    const edges = new PairTable(sides)
+    const segments: Segment[] = []
+    const cellA: number[] = []
+    const cellB: number[] = []
+    const from: number[] = []
+    const to: number[] = []
+    const seen: number[] = []
+
+    for (let cell = 0; cell < graph.cellCount; cell++) {
+        const poly = graph.polygons[cell]
+        if (!poly || poly.length < 2) continue
+
+        for (let i = 0; i < poly.length; i++) {
+            const a = poly[i]
+            const b = poly[(i + 1) % poly.length]
+            const ka = corners.idFor(hundredths(a[0]), hundredths(a[1]))
+            const kb = corners.idFor(hundredths(b[0]), hundredths(b[1]))
+            const edge = ka < kb ? edges.idFor(ka, kb) : edges.idFor(kb, ka)
+
+            if (edge < segments.length) {
+                if (seen[edge]++ === 1) cellB[edge] = cell
+            } else {
+                segments.push([a, b])
+                cellA.push(cell)
+                cellB.push(-1)
+                from.push(ka)
+                to.push(kb)
+                seen.push(1)
+            }
+        }
+    }
+
+    // Only edges between exactly two cells; one met once is on the map's edge.
+    const keep: number[] = []
+    for (let e = 0; e < segments.length; e++) if (seen[e] === 2) keep.push(e)
+    const result: SharedEdges = {
+        segments: keep.map((e) => segments[e]),
+        cellA: Int32Array.from(keep, (e) => cellA[e]),
+        cellB: Int32Array.from(keep, (e) => cellB[e]),
+        from: Int32Array.from(keep, (e) => from[e]),
+        to: Int32Array.from(keep, (e) => to[e]),
+        corners: corners.size,
+    }
+    sharedEdgesCache.set(graph, result)
+    return result
 }
 
 // Traces every boundary between two cells that satisfy `isBoundary` into
@@ -39,84 +141,63 @@ interface EdgeInfo {
 // correctly, it just emits more (shorter) polylines through it rather than
 // one continuous one, which is harmless for rendering.
 export function traceBoundaries(graph: CellGraph, isBoundary: (cellA: number, cellB: number) => boolean): Point[][] {
-    const edges = new Map<string, EdgeInfo>()
-
-    for (let cell = 0; cell < graph.cellCount; cell++) {
-        const poly = graph.polygons[cell]
-        if (!poly || poly.length < 2) continue
-
-        for (let i = 0; i < poly.length; i++) {
-            const a = poly[i]
-            const b = poly[(i + 1) % poly.length]
-            const k = edgeKey(a, b)
-
-            const existing = edges.get(k)
-            if (existing) existing.cells.push(cell)
-            else edges.set(k, { segment: [a, b], cells: [cell] })
-        }
-    }
-
-    const segments: Segment[] = []
-    for (const edge of edges.values()) {
-        if (edge.cells.length !== 2) continue // map border edge, not shared with a neighbor
-        const [c1, c2] = edge.cells
-        if (isBoundary(c1, c2)) segments.push(edge.segment)
-    }
-
-    return stitchSegments(segments)
+    const edges = sharedEdges(graph)
+    const picked: number[] = []
+    for (let e = 0; e < edges.segments.length; e++) if (isBoundary(edges.cellA[e], edges.cellB[e])) picked.push(e)
+    return stitchSegments(edges, picked)
 }
 
-function stitchSegments(segments: Segment[]): Point[][] {
-    const byVertex = new Map<string, Segment[]>()
-    const remaining = new Set(segments)
+function stitchSegments(edges: SharedEdges, picked: number[]): Point[][] {
+    const { segments, from, to } = edges
 
-    for (const segment of segments) {
-        for (const p of [segment[0], segment[1]]) {
-            const k = vertexKey(p)
-            const list = byVertex.get(k)
-            if (list) list.push(segment)
-            else byVertex.set(k, [segment])
+    // The picked edges at each corner, in the order picked.
+    const atCorner = new Map<number, number[]>()
+    for (const e of picked) {
+        for (const c of [from[e], to[e]]) {
+            const list = atCorner.get(c)
+            if (list) list.push(e)
+            else atCorner.set(c, [e])
         }
     }
+    const used = new Set<number>()
 
-    const nextUnusedFrom = (vertex: Point, exclude: Segment): Segment | null => {
-        const candidates = byVertex.get(vertexKey(vertex))
-        if (!candidates) return null
-        for (const segment of candidates) {
-            if (segment !== exclude && remaining.has(segment)) return segment
-        }
-        return null
+    const nextUnusedFrom = (corner: number, exclude: number): number => {
+        const candidates = atCorner.get(corner)
+        if (!candidates) return -1
+        for (const e of candidates) if (e !== exclude && !used.has(e)) return e
+        return -1
     }
-
-    const otherEnd = (segment: Segment, vertex: Point): Point =>
-        vertexKey(segment[0]) === vertexKey(vertex) ? segment[1] : segment[0]
 
     const paths: Point[][] = []
-    const safetyLimit = segments.length + 2
+    const safetyLimit = picked.length + 2
 
-    for (const start of segments) {
-        if (!remaining.has(start)) continue
-        remaining.delete(start)
+    for (const start of picked) {
+        if (used.has(start)) continue
+        used.add(start)
 
-        const path: Point[] = [start[0], start[1]]
+        const path: Point[] = [segments[start][0], segments[start][1]]
+        let tailCorner = to[start]
+        let headCorner = from[start]
 
         let current = start
         while (path.length < safetyLimit) {
-            const tail = path[path.length - 1]
-            const next = nextUnusedFrom(tail, current)
-            if (!next) break
-            remaining.delete(next)
-            path.push(otherEnd(next, tail))
+            const next = nextUnusedFrom(tailCorner, current)
+            if (next === -1) break
+            used.add(next)
+            const forward = from[next] === tailCorner
+            path.push(forward ? segments[next][1] : segments[next][0])
+            tailCorner = forward ? to[next] : from[next]
             current = next
         }
 
         current = start
         while (path.length < safetyLimit) {
-            const head = path[0]
-            const prev = nextUnusedFrom(head, current)
-            if (!prev) break
-            remaining.delete(prev)
-            path.unshift(otherEnd(prev, head))
+            const prev = nextUnusedFrom(headCorner, current)
+            if (prev === -1) break
+            used.add(prev)
+            const forward = from[prev] === headCorner
+            path.unshift(forward ? segments[prev][1] : segments[prev][0])
+            headCorner = forward ? to[prev] : from[prev]
             current = prev
         }
 
