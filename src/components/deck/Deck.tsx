@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import styled, { css } from 'styled-components'
 
 /*
@@ -103,24 +103,27 @@ const unlit = css<{ $edge?: string }>`
     }
 `
 
-const lit = css`
+const glow = (colour: string) => css`
     background: radial-gradient(
         120% 90% at 50% 20%,
-        color-mix(in srgb, var(--tm-deck-selected), #fff 18%),
-        var(--tm-deck-selected) 60%,
-        color-mix(in srgb, var(--tm-deck-selected) 80%, #000)
+        color-mix(in srgb, ${colour}, #fff 18%),
+        ${colour} 60%,
+        color-mix(in srgb, ${colour} 80%, #000)
     );
     color: var(--tm-plum);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 0 rgba(0, 0, 0, 0.2),
-        0 0 0 1px color-mix(in srgb, var(--tm-deck-selected) 70%, #000), 0 0 30px -6px var(--tm-deck-selected);
+        0 0 0 1px color-mix(in srgb, ${colour} 70%, #000), 0 0 30px -6px ${colour};
 `
+
+const lit = glow('var(--tm-deck-selected)')
+const live = glow('var(--tm-deck-live)')
 
 /**
  * A pad: a physical-looking button. `$lit` lights it off-white (the chosen
- * option, or the screen's one main action). `$edge` is a category colour for
- * the faint edge of an unlit pad.
+ * option, or the screen's one main action). `$live` lights it green: it is
+ * sounding now. `$edge` is a category colour for the faint edge of an unlit pad.
  */
-export const Pad = styled.button.attrs({ type: 'button' })<{ $lit?: boolean; $edge?: string }>`
+export const Pad = styled.button.attrs({ type: 'button' })<{ $lit?: boolean; $live?: boolean; $edge?: string }>`
     position: relative;
     min-height: 44px;
     margin: 0;
@@ -130,7 +133,7 @@ export const Pad = styled.button.attrs({ type: 'button' })<{ $lit?: boolean; $ed
     font: 700 15px / 1.1 var(--tm-font);
     cursor: pointer;
     transition: transform 60ms ease-out;
-    ${(p) => (p.$lit ? lit : unlit)}
+    ${(p) => (p.$live ? live : p.$lit ? lit : unlit)}
 
     &:active:not(:disabled) {
         transform: translateY(1px);
@@ -375,3 +378,244 @@ export const DeckIcon = ({ children, size = 20 }: { children: React.ReactNode; s
         {children}
     </svg>
 )
+
+/**
+ * A row of pads that work as radio buttons: one is lit, arrow keys move
+ * between them. `container` is the element that lays them out.
+ */
+export function RadioPads<T extends string>({
+    label,
+    value,
+    options,
+    onChange,
+    renderPad,
+    container: Container = 'div',
+}: {
+    label: string
+    value: T
+    options: T[]
+    onChange: (value: T) => void
+    renderPad: (
+        option: T,
+        props: React.ComponentProps<typeof Pad> & { ref: React.Ref<HTMLButtonElement> }
+    ) => React.ReactNode
+    container?: React.ElementType
+}) {
+    const refs = useRef<(HTMLButtonElement | null)[]>([])
+    const onKeyDown = (e: React.KeyboardEvent, index: number) => {
+        const step =
+            e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+        if (!step) return
+        e.preventDefault()
+        const next = (index + step + options.length) % options.length
+        onChange(options[next])
+        refs.current[next]?.focus()
+    }
+    return (
+        <Container role="radiogroup" aria-label={label}>
+            {options.map((option, i) =>
+                renderPad(option, {
+                    ref: (el: HTMLButtonElement | null) => {
+                        refs.current[i] = el
+                    },
+                    role: 'radio',
+                    'aria-checked': option === value,
+                    tabIndex: option === value ? 0 : -1,
+                    $lit: option === value,
+                    onClick: () => onChange(option),
+                    onKeyDown: (e: React.KeyboardEvent) => onKeyDown(e, i),
+                })
+            )}
+        </Container>
+    )
+}
+
+/*
+ * A rotary knob (Volume, Overall weather). A slider to assistive tech and the
+ * keyboard: arrows step, Page Up and Down take big steps, Home and End go to
+ * the ends. With a pointer, drag up or down.
+ */
+const KNOB_SWEEP = 270
+const KNOB_DOTS = 11
+
+const KnobBox = styled.div<{ $size: number }>`
+    position: relative;
+    flex: none;
+    width: ${(p) => p.$size}px;
+    height: ${(p) => p.$size}px;
+    border-radius: 50%;
+    touch-action: none;
+    cursor: ns-resize;
+
+    &:focus-visible {
+        outline: 2px solid var(--tm-key);
+        outline-offset: 2px;
+    }
+`
+
+const KnobCap = styled.div<{ $light: boolean }>`
+    position: absolute;
+    inset: 18%;
+    border-radius: 50%;
+    background: ${(p) =>
+        p.$light
+            ? 'radial-gradient(circle at 35% 28%, #f6eff3, #cbb9c4 60%, #a8949f)'
+            : 'radial-gradient(circle at 35% 28%, #6a3a58, #3d2033 60%, #24101c)'};
+    box-shadow: 0 8px 14px -5px rgba(0, 0, 0, 0.8), 0 0 0 1px #12040c,
+        inset 0 1px 0 ${(p) => (p.$light ? '#fff' : 'rgba(255, 255, 255, 0.25)')};
+
+    span {
+        position: absolute;
+        left: 50%;
+        top: 7%;
+        width: 3px;
+        height: 28%;
+        margin-left: -1.5px;
+        border-radius: 2px;
+        background: ${(p) => (p.$light ? 'var(--tm-plum)' : 'var(--tm-on-plum)')};
+    }
+`
+
+export const Knob = ({
+    label,
+    value,
+    onChange,
+    valueText,
+    size = 84,
+    light = false,
+    dotColour = 'var(--tm-deck-sky)',
+    labelledBy,
+}: {
+    label?: string
+    /** 0–1 */
+    value: number
+    onChange: (value: number) => void
+    valueText: string
+    size?: number
+    light?: boolean
+    dotColour?: string
+    labelledBy?: string
+}) => {
+    const drag = useRef<{ y: number; value: number } | null>(null)
+    const set = (v: number) => onChange(Math.round(Math.min(1, Math.max(0, v)) * 100) / 100)
+    const onKeyDown = (e: React.KeyboardEvent) => {
+        const steps: Record<string, number> = {
+            ArrowUp: 0.01,
+            ArrowRight: 0.01,
+            ArrowDown: -0.01,
+            ArrowLeft: -0.01,
+            PageUp: 0.1,
+            PageDown: -0.1,
+        }
+        if (e.key in steps) set(value + steps[e.key])
+        else if (e.key === 'Home') set(0)
+        else if (e.key === 'End') set(1)
+        else return
+        e.preventDefault()
+    }
+    const angle = -KNOB_SWEEP / 2 + value * KNOB_SWEEP
+    const radius = size / 2 - 3
+    return (
+        <KnobBox
+            $size={size}
+            role="slider"
+            tabIndex={0}
+            aria-label={label}
+            aria-labelledby={labelledBy}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(value * 100)}
+            aria-valuetext={valueText}
+            onKeyDown={onKeyDown}
+            onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                drag.current = { y: e.clientY, value }
+            }}
+            onPointerMove={(e) => {
+                if (drag.current) set(drag.current.value + (drag.current.y - e.clientY) / 180)
+            }}
+            onPointerUp={() => (drag.current = null)}
+            onPointerCancel={() => (drag.current = null)}
+        >
+            <svg aria-hidden="true" width={size} height={size} style={{ position: 'absolute', inset: 0 }}>
+                {Array.from({ length: KNOB_DOTS }, (_, i) => {
+                    const share = i / (KNOB_DOTS - 1)
+                    const a = ((-KNOB_SWEEP / 2 + share * KNOB_SWEEP - 90) * Math.PI) / 180
+                    const on = share <= value + 0.001 && value > 0
+                    return (
+                        <circle
+                            key={i}
+                            cx={size / 2 + radius * Math.cos(a)}
+                            cy={size / 2 + radius * Math.sin(a)}
+                            r={2.2}
+                            fill={on ? dotColour : 'var(--tm-plum-line)'}
+                        />
+                    )
+                })}
+            </svg>
+            <KnobCap $light={light} style={{ transform: `rotate(${angle}deg)` }}>
+                <span />
+            </KnobCap>
+        </KnobBox>
+    )
+}
+
+/*
+ * A vertical fader for a mixer channel: a native range input stood on end,
+ * so keyboard and screen readers treat it as any slider. Bottom is 0.
+ */
+const vThumb = css`
+    width: 30px;
+    height: 22px;
+    border: 0;
+    border-radius: 4px;
+    background-image: linear-gradient(180deg, transparent 10px, #fff 10px, #fff 12px, transparent 12px),
+        linear-gradient(180deg, #6a6170, #3a3240 46%, #241d28 54%, #4a4250);
+    background-size: calc(100% - 6px) 100%, 100% 100%;
+    background-position: center, center;
+    background-repeat: no-repeat;
+    box-shadow: 0 6px 10px -2px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    cursor: grab;
+`
+
+const vTrack = css`
+    width: 6px;
+    border-radius: 3px;
+    background: var(--tm-deck-fader-track);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.9);
+`
+
+export const VerticalFader = styled.input.attrs({ type: 'range' })<{ $height?: number }>`
+    -webkit-appearance: none;
+    appearance: none;
+    writing-mode: vertical-lr;
+    direction: rtl;
+    display: block;
+    width: 34px;
+    height: ${(p) => p.$height ?? 140}px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+
+    &::-webkit-slider-runnable-track {
+        ${vTrack}
+    }
+    &::-moz-range-track {
+        ${vTrack}
+        height: 100%;
+    }
+    &::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        margin-left: -12px;
+        ${vThumb}
+    }
+    &::-moz-range-thumb {
+        ${vThumb}
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--tm-key);
+        outline-offset: 2px;
+        border-radius: 4px;
+    }
+`
